@@ -12,7 +12,8 @@ const sameToken = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Bu
 
 export async function startComposer({ root, port = 0, token = randomBytes(32).toString('hex'), build, persist = false } = {}) {
   const publish = createPublisher({ root, build });
-  let origin, reading = false;
+  let origin = '';
+  let reading = false;
   const base = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}`.replace(/\/$/, '');
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
