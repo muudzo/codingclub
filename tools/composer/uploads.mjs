@@ -1,4 +1,5 @@
-import { PublishError, limits } from './publish.mjs';
+import { PublishError } from './errors.mjs';
+import { limits } from './publish.mjs';
 
 export function readBody(req, maximum) {
   return new Promise((resolve, reject) => {

@@ -1,20 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, rm, rename, cp, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, rename, readdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGitPublisher, runGit } from '../tools/writer/git-publish.mjs';
 import { withPublishingLock } from '../tools/writer/lock.mjs';
 import { createPublisher, runBuild } from '../tools/composer/publish.mjs';
 import { assertDeploymentRevision } from '../tools/writer/check-revision.mjs';
-import { createRequire } from 'node:module';
 import { parseHTML } from 'linkedom';
-
-const project = resolve(import.meta.dirname, '..');
-const require = createRequire(import.meta.url);
-const sharp = require(require.resolve('sharp', { paths: [require.resolve('astro/package.json')] }));
+import { copyIsolatedSiteSource, createPngBuffer, repositoryRoot, sharp } from './helpers/site-fixture.mjs';
 
 function git(root, ...args) {
   const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
@@ -61,7 +57,6 @@ test('deployment rejects a revision made stale by a phone post', async t => {
 });
 const post = title => ({ id: randomUUID(), title, text: 'A fixture post, never real website content.' });
 async function build(root, output) {
-  const { readdir } = await import('node:fs/promises');
   const names = (await readdir(join(root, 'src/content/blog'))).filter(name => name.endsWith('.md'));
   await mkdir(output, { recursive: true });
   await writeFile(join(output, 'index.html'), names.join('\n'));
@@ -136,19 +131,13 @@ test('real Astro photo publication stages completed output and retries without d
     await mkdir(paths.publicRoot);
     await writeFile(join(paths.publicRoot, 'index.html'), 'Previous public website');
   }
-  for (const name of ['src', 'public', 'astro.config.mjs', 'package.json', 'package-lock.json']) {
-    await cp(join(project, name), join(paths.seed, name), { recursive: true });
-  }
-  for (const section of ['apps', 'music', 'photography', 'blog', 'experiments']) {
-    await rm(join(paths.seed, 'src/content', section), { recursive: true, force: true });
-    await mkdir(join(paths.seed, 'src/content', section));
-  }
+  await copyIsolatedSiteSource(paths.seed, { includeLockfile: true, symlinkNodeModules: false, isolateAstroCache: false });
   git(paths.seed, 'add', '.');
   git(paths.seed, 'commit', '-m', 'Isolated real Astro site');
   git(paths.seed, 'push', 'origin', 'main');
-  const photos = [{ bytes: await sharp({ create: { width: 80, height: 60, channels: 3, background: '#353535' } }).png().toBuffer(), alt: 'Isolated filesystem test image' }];
+  const photos = [{ bytes: await createPngBuffer({ width: 80, height: 60 }), alt: 'Isolated filesystem test image' }];
   const input = { ...post('Isolated photo publishing check'), photos };
-  const publish = createGitPublisher({ ...paths, dependenciesRoot: project, build: runBuild });
+  const publish = createGitPublisher({ ...paths, dependenciesRoot: repositoryRoot, build: runBuild });
   let result;
   try { result = await publish(input); }
   catch (error) {

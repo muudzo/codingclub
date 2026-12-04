@@ -3,8 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { validateSketchPayload } from '../../src/lib/sketches.mjs';
 import { PublishError } from '../composer/publish.mjs';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID_RE } from '../shared/runtime.mjs';
 
 export function createSketchStore({ stateRoot, maxPending = 50, maxPerHour = 5, now = () => Date.now() }) {
   const pendingDir = join(stateRoot, 'sketches', 'pending');
@@ -36,6 +35,11 @@ export function createSketchStore({ stateRoot, maxPending = 50, maxPerHour = 5, 
     }
   }
 
+  function pendingPath(id) {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) throw new PublishError('Invalid sketch ID.', 400);
+    return join(pendingDir, `${id}.json`);
+  }
+
   return {
     async submit(rawInput, clientIp) {
       const checked = validateSketchPayload(rawInput);
@@ -52,7 +56,7 @@ export function createSketchStore({ stateRoot, maxPending = 50, maxPerHour = 5, 
         ...checked.data,
         createdAt: new Date(now()).toISOString(),
       };
-      await writeFile(join(pendingDir, `${id}.json`), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+      await writeFile(pendingPath(id), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
       return record;
     },
 
@@ -70,9 +74,9 @@ export function createSketchStore({ stateRoot, maxPending = 50, maxPerHour = 5, 
     },
 
     async takePending(id) {
-      if (typeof id !== 'string' || !UUID_RE.test(id)) throw new PublishError('Invalid sketch ID.', 400);
+      const path = pendingPath(id);
       try {
-        return JSON.parse(await readFile(join(pendingDir, `${id}.json`), 'utf8'));
+        return JSON.parse(await readFile(path, 'utf8'));
       } catch (error) {
         if (error.code === 'ENOENT') throw new PublishError('Sketch not found in queue.', 404);
         throw error;
@@ -80,8 +84,7 @@ export function createSketchStore({ stateRoot, maxPending = 50, maxPerHour = 5, 
     },
 
     async removePending(id) {
-      if (typeof id !== 'string' || !UUID_RE.test(id)) throw new PublishError('Invalid sketch ID.', 400);
-      await rm(join(pendingDir, `${id}.json`), { force: true });
+      await rm(pendingPath(id), { force: true });
     },
   };
 }

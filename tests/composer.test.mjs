@@ -1,33 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
-import { cp, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
 import { request } from 'node:http';
 import { parseHTML } from 'linkedom';
 import { createPublisher, limits } from '../tools/composer/publish.mjs';
 import { startComposer } from '../tools/composer/server.mjs';
+import { closeHttpServer, copyIsolatedSiteSource, createPngBuffer, sharp } from './helpers/site-fixture.mjs';
 
-const require = createRequire(import.meta.url);
-const sharp = require(require.resolve('sharp', { paths: [require.resolve('astro/package.json')] }));
-const repository = resolve(import.meta.dirname, '..');
 const sample = (extra = {}) => ({ id: randomUUID(), title: 'A moment from a walk', text: 'A short note.\nA second line.\n\nAnother paragraph.', ...extra });
 const exists = path => stat(path).then(() => true, () => false);
 async function fixture(t, site = false) {
   const root = await mkdtemp(join(tmpdir(), 'site-composer-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  if (site) {
-    for (const name of ['src', 'public', 'astro.config.mjs', 'tsconfig.json', 'package.json']) await cp(join(repository, name), join(root, name), { recursive: true });
-    const config = join(root, 'astro.config.mjs');
-    await writeFile(config, (await readFile(config, 'utf8')).replace("cacheDir: process.env.WRITER_ASTRO_CACHE_DIR || undefined,", "cacheDir: './.test-astro-cache/',"));
-    for (const section of ['apps', 'music', 'photography', 'blog', 'experiments']) {
-      await rm(join(root, 'src/content', section), { recursive: true, force: true });
-      await mkdir(join(root, 'src/content', section));
-    }
-    await symlink(join(repository, 'node_modules'), join(root, 'node_modules'), 'dir');
-  }
+  if (site) await copyIsolatedSiteSource(root);
   return root;
 }
 async function stubBuild(root, output) {
@@ -37,7 +25,7 @@ async function stubBuild(root, output) {
     await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'index.html'), 'Built post');
   }
 }
-const photo = async () => ({ bytes: await sharp({ create: { width: 1800, height: 1200, channels: 3, background: '#353535' } }).png().toBuffer(), alt: 'A grey image used only in the isolated test.' });
+const photo = async () => ({ bytes: await createPngBuffer(), alt: 'A grey image used only in the isolated test.' });
 
 test('publishing text and multiple photos produces real static Blog pages with safe text and responsive assets', { timeout: 180000 }, async t => {
   const root = await fixture(t, true);
@@ -123,7 +111,7 @@ test('a name collision cannot overwrite an existing post, and concurrent submiss
 test('the loopback API requires its exact host, session token and origin and serves only built output', async t => {
   const root = await fixture(t);
   const { server, origin, token } = await startComposer({ root, build: stubBuild });
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(() => closeHttpServer(server));
   const form = () => {
     const data = new FormData(); Object.entries(sample()).forEach(([key, value]) => data.set(key, value)); return data;
   };

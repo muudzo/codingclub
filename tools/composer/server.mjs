@@ -1,14 +1,15 @@
 import { createServer } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile, mkdir, writeFile, realpath, stat } from 'node:fs/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join, extname, sep } from 'node:path';
 import { createPublisher, PublishError } from './publish.mjs';
 import { readPostForm } from './uploads.mjs';
+import { isEntryPoint } from '../writer/entry-point.mjs';
+import { applyEditorSecurityHeaders, equalSecret, listenLoopback, sendJson } from '../shared/runtime.mjs';
 
 const ui = join(dirname(fileURLToPath(import.meta.url)), 'ui');
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg' };
-const sameToken = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export async function startComposer({ root, port = 0, token = randomBytes(32).toString('hex'), build, persist = false } = {}) {
   const publish = createPublisher({ root, build });
@@ -16,16 +17,13 @@ export async function startComposer({ root, port = 0, token = randomBytes(32).to
   let reading = false;
   const base = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}`.replace(/\/$/, '');
   const server = createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+    applyEditorSecurityHeaders(res);
+    const send = (status, data) => sendJson(res, status, data);
     try {
       if (req.headers.host !== new URL(origin).host) throw new PublishError('Unexpected local host.', 403);
       const url = new URL(req.url, origin);
       if (url.pathname.startsWith('/api/')) {
-        if (!sameToken(req.headers['x-composer-token'], token)) throw new PublishError('Open the composer using your laptop shortcut.', 403);
+        if (!equalSecret(req.headers['x-composer-token'], token)) throw new PublishError('Open the composer using your laptop shortcut.', 403);
         if (req.method === 'GET' && url.pathname === '/api/status') return send(200, { composer: 'codingclub', root });
         if (req.method !== 'POST' || url.pathname !== '/api/publish') return send(404, { error: 'Not found.' });
         if (req.headers.origin !== origin) throw new PublishError('Publishing is only available from this composer.', 403);
@@ -62,7 +60,7 @@ export async function startComposer({ root, port = 0, token = randomBytes(32).to
     }
   });
   server.requestTimeout = 240000;
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  await listenLoopback(server, port);
   origin = `http://127.0.0.1:${server.address().port}`;
   if (persist) {
     await mkdir(join(root, '.local-composer'), { recursive: true, mode: 0o700 });
@@ -71,7 +69,7 @@ export async function startComposer({ root, port = 0, token = randomBytes(32).to
   return { server, origin, token, url: `${origin}/compose/#${token}` };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isEntryPoint(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   await startComposer({ root, persist: true });
   console.log('Local post composer started.');

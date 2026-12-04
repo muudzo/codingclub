@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { writePasswordFile } from '../tools/writer/auth.mjs';
 import { startWriter } from '../tools/writer/server.mjs';
 import { validateSketchPayload } from '../src/lib/sketches.mjs';
-
-const repository = resolve(import.meta.dirname, '..');
+import { closeHttpServer, repositoryRoot } from './helpers/site-fixture.mjs';
 
 test('sketch payload validator accepts valid strokes, clamps bounds, and rejects unsafe values', () => {
   const valid = validateSketchPayload({
@@ -41,7 +40,7 @@ test('public sketch submission is rate-limited and owner can approve or reject f
 
   let approvedTitle = null;
   const writer = await startWriter({
-    root: repository,
+    root: repositoryRoot,
     stateRoot,
     passwordFile,
     publish: async () => ({ route: '/blog/test/' }),
@@ -121,7 +120,7 @@ test('public sketch submission is rate-limited and owner can approve or reject f
     const after = await afterRes.json();
     assert.equal(after.sketches.length, 3);
   } finally {
-    await new Promise(r => writer.server.close(r));
+    await closeHttpServer(writer.server);
     rmSync(dir, { recursive: true, force: true });
   }
 });

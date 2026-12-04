@@ -3,7 +3,14 @@ import { join, relative, isAbsolute } from 'node:path';
 import { createPublisher, normalisePost, postDigest, runBuild, PublishError } from '../composer/publish.mjs';
 import { withPublishingLock } from './lock.mjs';
 import { runGit } from './git.mjs';
+import { slugify } from '../shared/runtime.mjs';
 export { runGit } from './git.mjs';
+
+function assertAbsolutePaths(paths) {
+  for (const path of paths) {
+    if (!isAbsolute(path)) throw new Error('Writer filesystem paths must be absolute.');
+  }
+}
 
 async function makeReadable(directory) {
   await chmod(directory, 0o755);
@@ -30,8 +37,57 @@ export async function recoverPublicOutput(publicRoot) {
   if (backups.length) await rename(backups[0].path, publicRoot);
 }
 
+async function withPreparedWorktree({ repository, stateRoot, dependenciesRoot, worktreeId, lockfileErrorMessage, gitEnv, cleanPaths = [] }, work) {
+  await runGit(repository, ['fetch', 'origin', 'main'], gitEnv);
+  const tree = join(stateRoot, 'worktrees', worktreeId);
+  await mkdir(join(stateRoot, 'worktrees'), { recursive: true, mode: 0o700 });
+  // These locations belong solely to this request and are protected by the OS lock.
+  await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
+  await rm(tree, { recursive: true, force: true });
+  for (const target of cleanPaths) await rm(target, { recursive: true, force: true });
+  await runGit(repository, ['worktree', 'add', '--detach', tree, 'origin/main'], gitEnv);
+  try {
+    const expected = await readFile(join(dependenciesRoot, 'package-lock.json'));
+    if (!expected.equals(await readFile(join(tree, 'package-lock.json')))) {
+      throw new PublishError(lockfileErrorMessage, 409);
+    }
+    await symlink(join(dependenciesRoot, 'node_modules'), join(tree, 'node_modules'), 'dir');
+    return await work(tree);
+  } finally {
+    await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
+  }
+}
+
+async function buildAndStageWorktree({ tree, stagingOutput, stateRoot, siteUrl, build }) {
+  // Astro renames prerender assets into its output. Keep both inside
+  // the worktree: systemd can mount private state and public output
+  // separately, making those renames fail with EXDEV otherwise.
+  const built = join(tree, '.writer-output');
+  await build(tree, built, {
+    logFile: join(stateRoot, 'last-build.log'),
+    remote: true,
+    env: { SITE_URL: siteUrl, BASE_PATH: '/', WRITER_ASTRO_CACHE_DIR: join(tree, '.writer-cache') },
+  });
+  // Copy only a completed build across mounts. Activation still uses
+  // the existing atomic rename beside the public site, after Git save.
+  await cp(built, stagingOutput, { recursive: true, errorOnExist: true, force: false });
+}
+
+async function commitPushAndPrepareOutput({ tree, paths, commitMessage, output, assertHeld, gitEnv }) {
+  assertHeld();
+  await runGit(tree, ['add', '--', ...paths], gitEnv);
+  const changed = await runGit(tree, ['diff', '--cached', '--name-only'], gitEnv);
+  if (changed) {
+    await runGit(tree, ['commit', '-m', commitMessage], gitEnv);
+    assertHeld();
+    await runGit(tree, ['push', 'origin', 'HEAD:refs/heads/main'], gitEnv);
+  }
+  await makeReadable(output);
+  assertHeld();
+}
+
 export function createGitPublisher({ repository, stateRoot, publicRoot, dependenciesRoot, siteUrl, gitEnv = {}, build = runBuild, now = () => new Date() }) {
-  for (const path of [repository, stateRoot, publicRoot, dependenciesRoot]) if (!isAbsolute(path)) throw new Error('Writer filesystem paths must be absolute.');
+  assertAbsolutePaths([repository, stateRoot, publicRoot, dependenciesRoot]);
   let busy = false;
   return async input => {
     if (busy) throw new PublishError('A post is being published. Please wait for it to finish.', 409);
@@ -57,55 +113,47 @@ export function createGitPublisher({ repository, stateRoot, publicRoot, dependen
           await writeFile(requestFile, JSON.stringify(request), { flag: 'wx', mode: 0o600 });
         }
         if (request.digest !== digest) throw new PublishError('This draft changed after a publishing attempt. Start a new attempt.', 409);
-        await runGit(repository, ['fetch', 'origin', 'main'], gitEnv);
-        const tree = join(stateRoot, 'worktrees', post.id);
-        await mkdir(join(stateRoot, 'worktrees'), { recursive: true, mode: 0o700 });
-        // These locations belong solely to this request and are protected by the OS lock.
-        await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
-        await rm(tree, { recursive: true, force: true });
-        await rm(join(stateRoot, `staging-${post.id}`), { recursive: true, force: true });
-        await rm(join(publicRoot, '..', `build-${post.id}`), { recursive: true, force: true });
-        await runGit(repository, ['worktree', 'add', '--detach', tree, 'origin/main'], gitEnv);
-        try {
-          const expected = await readFile(join(dependenciesRoot, 'package-lock.json'));
-          if (!expected.equals(await readFile(join(tree, 'package-lock.json')))) throw new PublishError('Deploy the latest site dependencies before publishing this draft.', 409);
-          await symlink(join(dependenciesRoot, 'node_modules'), join(tree, 'node_modules'), 'dir');
-          const publish = createPublisher({ root: tree, stateRoot, publicRoot, resume: true, now: () => new Date(request.date),
-            build: async (root, output) => {
-              // Astro renames prerender assets into its output. Keep both inside
-              // the worktree: systemd can mount private state and public output
-              // separately, making those renames fail with EXDEV otherwise.
-              const built = join(root, '.writer-output');
-              await build(root, built, { logFile: join(stateRoot, 'last-build.log'), remote: true, env: { SITE_URL: siteUrl, BASE_PATH: '/', WRITER_ASTRO_CACHE_DIR: join(tree, '.writer-cache') } });
-              // Copy only a completed build across mounts. Activation still uses
-              // the existing atomic rename beside the public site, after Git save.
-              await cp(built, output, { recursive: true, errorOnExist: true, force: false });
-            },
+
+        return await withPreparedWorktree({
+          repository,
+          stateRoot,
+          dependenciesRoot,
+          worktreeId: post.id,
+          lockfileErrorMessage: 'Deploy the latest site dependencies before publishing this draft.',
+          gitEnv,
+          cleanPaths: [
+            join(stateRoot, `staging-${post.id}`),
+            join(publicRoot, '..', `build-${post.id}`),
+          ],
+        }, async tree => {
+          const publish = createPublisher({
+            root: tree,
+            stateRoot,
+            publicRoot,
+            resume: true,
+            now: () => new Date(request.date),
+            build: async (root, output) => buildAndStageWorktree({ tree: root, stagingOutput: output, stateRoot, siteUrl, build }),
             beforeActivate: async ({ root, output, post: file, assets }) => {
-              assertHeld();
               const paths = [relative(root, file), ...(assets ? [relative(root, assets)] : [])];
-              await runGit(root, ['add', '--', ...paths], gitEnv);
-              const changed = await runGit(root, ['diff', '--cached', '--name-only'], gitEnv);
-              if (changed) {
-                await runGit(root, ['commit', '-m', `Publish blog post: ${post.title}`], gitEnv);
-                assertHeld();
-                await runGit(root, ['push', 'origin', 'HEAD:refs/heads/main'], gitEnv);
-              }
-              await makeReadable(output);
-              assertHeld();
+              await commitPushAndPrepareOutput({
+                tree: root,
+                paths,
+                commitMessage: `Publish blog post: ${post.title}`,
+                output,
+                assertHeld,
+                gitEnv,
+              });
             },
           });
           return await publish(post);
-        } finally {
-          await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
-        }
+        });
       });
     } finally { busy = false; }
   };
 }
 
 export function createSketchPublisher({ repository, stateRoot, publicRoot, dependenciesRoot, siteUrl, gitEnv = {}, build = runBuild }) {
-  for (const path of [repository, stateRoot, publicRoot, dependenciesRoot]) if (!isAbsolute(path)) throw new Error('Writer filesystem paths must be absolute.');
+  assertAbsolutePaths([repository, stateRoot, publicRoot, dependenciesRoot]);
   let busy = false;
   return async sketch => {
     if (busy) throw new PublishError('A publish is already in progress. Please wait.', 409);
@@ -113,60 +161,54 @@ export function createSketchPublisher({ repository, stateRoot, publicRoot, depen
     try {
       return await withPublishingLock(join(stateRoot, 'publish.lock'), async assertHeld => {
         await recoverPublicOutput(publicRoot);
-        await runGit(repository, ['fetch', 'origin', 'main'], gitEnv);
-        const tree = join(stateRoot, 'worktrees', `sketch-${sketch.id}`);
-        await mkdir(join(stateRoot, 'worktrees'), { recursive: true, mode: 0o700 });
-        await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
-        await rm(tree, { recursive: true, force: true });
         const staging = join(publicRoot, '..', `build-sketch-${sketch.id}`);
         const backup = join(publicRoot, '..', `previous-sketch-${sketch.id}`);
-        await rm(staging, { recursive: true, force: true });
-        await runGit(repository, ['worktree', 'add', '--detach', tree, 'origin/main'], gitEnv);
         try {
-          const expected = await readFile(join(dependenciesRoot, 'package-lock.json'));
-          if (!expected.equals(await readFile(join(tree, 'package-lock.json')))) throw new PublishError('Deploy the latest site dependencies before approving sketches.', 409);
-          await symlink(join(dependenciesRoot, 'node_modules'), join(tree, 'node_modules'), 'dir');
-          const datePrefix = String(sketch.createdAt).slice(0, 10);
-          const slug = sketch.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'sketch';
-          const relFile = join('src/content/sketches', `${datePrefix}-${slug}-${sketch.id}.md`);
-          const targetFile = join(tree, relFile);
-          await mkdir(join(tree, 'src/content/sketches'), { recursive: true });
-          const frontmatter = [
-            '---',
-            `title: ${JSON.stringify(sketch.title)}`,
-            `author: ${JSON.stringify(sketch.author || '')}`,
-            `date: ${JSON.stringify(sketch.createdAt)}`,
-            'published: true',
-            `strokes: ${JSON.stringify(sketch.strokes)}`,
-            '---',
-            '',
-          ].join('\n');
-          await writeFile(targetFile, frontmatter, 'utf8');
-          const built = join(tree, '.writer-output');
-          await build(tree, built, { logFile: join(stateRoot, 'last-build.log'), remote: true, env: { SITE_URL: siteUrl, BASE_PATH: '/', WRITER_ASTRO_CACHE_DIR: join(tree, '.writer-cache') } });
-          await cp(built, staging, { recursive: true, errorOnExist: true, force: false });
-          assertHeld();
-          await runGit(tree, ['add', '--', relFile], gitEnv);
-          const changed = await runGit(tree, ['diff', '--cached', '--name-only'], gitEnv);
-          if (changed) {
-            await runGit(tree, ['commit', '-m', `Approve sketch: ${sketch.title}`], gitEnv);
-            assertHeld();
-            await runGit(tree, ['push', 'origin', 'HEAD:refs/heads/main'], gitEnv);
-          }
-          await makeReadable(staging);
-          assertHeld();
-          await rename(publicRoot, backup);
-          try {
-            await rename(staging, publicRoot);
-            await rm(backup, { recursive: true, force: true });
-          } catch (swapError) {
-            await rename(backup, publicRoot).catch(() => {});
-            throw swapError;
-          }
-          return { route: '/sketch/' };
+          return await withPreparedWorktree({
+            repository,
+            stateRoot,
+            dependenciesRoot,
+            worktreeId: `sketch-${sketch.id}`,
+            lockfileErrorMessage: 'Deploy the latest site dependencies before approving sketches.',
+            gitEnv,
+            cleanPaths: [staging],
+          }, async tree => {
+            const datePrefix = String(sketch.createdAt).slice(0, 10);
+            const slug = slugify(sketch.title, 'sketch', 60);
+            const relFile = join('src/content/sketches', `${datePrefix}-${slug}-${sketch.id}.md`);
+            await mkdir(join(tree, 'src/content/sketches'), { recursive: true });
+            const frontmatter = [
+              '---',
+              `title: ${JSON.stringify(sketch.title)}`,
+              `author: ${JSON.stringify(sketch.author || '')}`,
+              `date: ${JSON.stringify(sketch.createdAt)}`,
+              'published: true',
+              `strokes: ${JSON.stringify(sketch.strokes)}`,
+              '---',
+              '',
+            ].join('\n');
+            await writeFile(join(tree, relFile), frontmatter, 'utf8');
+            await buildAndStageWorktree({ tree, stagingOutput: staging, stateRoot, siteUrl, build });
+            await commitPushAndPrepareOutput({
+              tree,
+              paths: [relFile],
+              commitMessage: `Approve sketch: ${sketch.title}`,
+              output: staging,
+              assertHeld,
+              gitEnv,
+            });
+            await rename(publicRoot, backup);
+            try {
+              await rename(staging, publicRoot);
+              await rm(backup, { recursive: true, force: true });
+            } catch (swapError) {
+              await rename(backup, publicRoot).catch(() => {});
+              throw swapError;
+            }
+            return { route: '/sketch/' };
+          });
         } finally {
           await rm(staging, { recursive: true, force: true }).catch(() => {});
-          await runGit(repository, ['worktree', 'remove', '--force', tree], gitEnv).catch(() => {});
         }
       });
     } finally { busy = false; }

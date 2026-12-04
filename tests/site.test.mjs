@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { deflateSync } from 'node:zlib';
 import { parseHTML } from 'linkedom';
+import { resolveAstroBin } from '../tools/shared/runtime.mjs';
+import { copyIsolatedSiteSource, createPngBuffer } from './helpers/site-fixture.mjs';
 
-const repository = resolve(import.meta.dirname, '..');
-const astroPackage = JSON.parse(readFileSync(join(repository, 'node_modules/astro/package.json'), 'utf8'));
-const astroBin = join(repository, 'node_modules/astro', astroPackage.bin.astro);
+const astroBin = resolveAstroBin();
 
 function build(root, extraEnv = {}) {
   const result = spawnSync(process.execPath, [astroBin, 'build'], {
@@ -33,30 +32,6 @@ function page(root, route) {
 
 function filesBelow(root) {
   return readdirSync(root, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? filesBelow(join(root, entry.name)) : [join(root, entry.name)]);
-}
-
-// Produce a real 2048×1536 PNG for image-pipeline testing. It is never website content.
-function photoFixture() {
-  const crc = buffer => {
-    let value = 0xffffffff;
-    for (const byte of buffer) {
-      value ^= byte;
-      for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-    }
-    return (value ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (kind, data) => {
-    const type = Buffer.from(kind);
-    const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
-    const checksum = Buffer.alloc(4); checksum.writeUInt32BE(crc(Buffer.concat([type, data])));
-    return Buffer.concat([length, type, data, checksum]);
-  };
-  const width = 2048, height = 1536;
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
-  const scanlines = Buffer.alloc((width * 3 + 1) * height, 128);
-  for (let row = 0; row < height; row++) scanlines[row * (width * 3 + 1)] = 0;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(scanlines)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 function isPlayAsset(file) {
@@ -92,15 +67,8 @@ function assertLocalLinks(root, base = '/') {
 test('static website works empty and with new entries, excludes drafts, and supports a subdirectory', { timeout: 120_000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'tatenda-site-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of ['src', 'public', 'astro.config.mjs', 'tsconfig.json', 'package.json']) cpSync(join(repository, name), join(root, name), { recursive: true });
-  // Concurrent fixture builds share dependencies, but must never share Astro's content cache.
-  const config = join(root, 'astro.config.mjs');
-  writeFileSync(config, readFileSync(config, 'utf8').replace("cacheDir: process.env.WRITER_ASTRO_CACHE_DIR || undefined,", "cacheDir: './.test-astro-cache/',"));
-  // Share installed dependencies, while builds and fixtures remain isolated from the real site.
-  symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), 'dir');
-  for (const section of ['apps', 'music', 'photography', 'blog', 'experiments']) {
-    for (const file of filesBelow(join(root, 'src/content', section))) rmSync(file);
-  }
+  await copyIsolatedSiteSource(root);
+  const fixturePhoto = await createPngBuffer({ width: 2048, height: 1536, background: '#808080' });
 
   await t.test('empty collections have useful pages, no fake entries, only the trusted navigation script, and working links', () => {
     const result = build(root);
@@ -121,7 +89,7 @@ test('static website works empty and with new entries, excludes drafts, and supp
   await t.test('adding Markdown generates each page type, download/listening links, blog dates, and responsive photographs', () => {
     write(root, 'src/content/apps/test-app.md', '---\ntitle: Fixture app\ndescription: App used only for automated tests.\npublished: true\nversion: "1.2"\nplatform: Test platform\ndownloads:\n  - label: Get test app\n    url: https://downloads.example.test/app.zip\n---\n\n## Instructions\n\nInstall the test app.\n');
     write(root, 'src/content/music/nested/test-song.md', '---\ntitle: Fixture song\ndescription: Song used only for automated tests.\npublished: true\nartist: Fixture artist\nlistenUrl: https://music.example.test/song\n---\n\nA listening note.\n');
-    write(root, 'src/assets/photos/test.png', photoFixture());
+    write(root, 'src/assets/photos/test.png', fixturePhoto);
     write(root, 'src/content/photography/test-photo.md', '---\ntitle: Fixture photo\ndescription: Photo used only for automated tests.\npublished: true\nimage: ../../assets/photos/test.png\nalt: A grey test image.\ncaption: A test caption.\n---\n\nA photograph note.\n');
     write(root, 'src/content/blog/test-post.md', '---\ntitle: Fixture post\ndescription: Post used only for automated tests.\npublished: true\ndate: 2024-01-02\n---\n\n## My thought\n\nA paragraph in a blog post.\n\n```js\nconsole.log("hello");\n```\n');
     write(root, 'src/content/blog/private-draft.md', '---\ntitle: PRIVATE DRAFT TITLE\ndescription: PRIVATE DRAFT DESCRIPTION\npublished: false\ndate: 2024-01-02\n---\nPRIVATE DRAFT BODY\n');
