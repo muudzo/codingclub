@@ -50,6 +50,6 @@ const { Content } = await render(entry);
       <Content />
     </div>
     {entry.collection === 'apps' && <p><a class="text-link" href={`mailto:${site.email}?subject=${encodeURIComponent(`Feedback on ${entry.data.title}`)}`}>Trying this out? Send feedback.</a></p>}
-    {entry.collection === 'blog' && entry.data.photos.length > 0 && <div class="post-photos">{entry.data.photos.map((photo, index) => <figure class="photo-figure"><Image src={photo.image} alt={photo.alt} width={Math.min(1600, photo.image.width)} widths={responsiveWidths(photo.image.width, [480, 960, 1600], true)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading={index === 0 ? 'eager' : 'lazy'} /></figure>)}</div>}
+    {entry.collection === 'blog' && entry.data.photos.length > 0 && <div class="post-photos">{entry.data.photos.map((photo, index) => <figure class="photo-figure"><Image src={photo.image} alt={photo.alt} width={Math.min(1600, photo.image.width)} widths={responsiveWidths(photo.image.width, [480, 960, 1600], true)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading={index === 0 ? 'eager' : 'lazy'} /><figcaption>{photo.alt}</figcaption></figure>)}</div>}
   </article>
 </Base>
