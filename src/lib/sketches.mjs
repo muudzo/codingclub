@@ -12,6 +12,37 @@ export const SKETCH_LIMITS = {
 };
 
 const clamp = (value, min, max) => Math.round(Math.min(max, Math.max(min, value)) * 10) / 10;
+const round1 = value => Math.round(value * 10) / 10;
+
+export function strokeToSvgSpec(stroke) {
+  if (stroke.tool === 'pen') {
+    if (stroke.points.length === 1) {
+      const [cx, cy] = stroke.points[0];
+      return { tag: 'circle', attrs: { cx, cy, r: stroke.width / 2, fill: stroke.color } };
+    }
+    const d = stroke.points.map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
+    return {
+      tag: 'path',
+      attrs: { d, fill: 'none', stroke: stroke.color, 'stroke-width': stroke.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    };
+  }
+  const [x1, y1] = stroke.from;
+  const [x2, y2] = stroke.to;
+  const base = { fill: 'none', stroke: stroke.color, 'stroke-width': stroke.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  if (stroke.tool === 'line') {
+    return { tag: 'line', attrs: { x1, y1, x2, y2, ...base } };
+  }
+  if (stroke.tool === 'rect') {
+    return {
+      tag: 'rect',
+      attrs: { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...base },
+    };
+  }
+  return {
+    tag: 'circle',
+    attrs: { cx: round1((x1 + x2) / 2), cy: round1((y1 + y2) / 2), r: round1(Math.hypot(x2 - x1, y2 - y1) / 2), ...base },
+  };
+}
 
 function readPoint(pair) {
   if (!Array.isArray(pair) || pair.length !== 2) return null;
@@ -68,31 +99,9 @@ export function validateSketchPayload(input) {
 }
 
 export function strokeToSvgElement(stroke) {
-  const attrs = `fill="none" stroke="${stroke.color}" stroke-width="${stroke.width}" stroke-linecap="round" stroke-linejoin="round"`;
-  if (stroke.tool === 'pen') {
-    if (stroke.points.length === 1) {
-      const [x, y] = stroke.points[0];
-      return `<circle cx="${x}" cy="${y}" r="${stroke.width / 2}" fill="${stroke.color}" />`;
-    }
-    const d = stroke.points.map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
-    return `<path d="${d}" ${attrs} />`;
-  }
-  const [x1, y1] = stroke.from;
-  const [x2, y2] = stroke.to;
-  if (stroke.tool === 'line') {
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${attrs} />`;
-  }
-  if (stroke.tool === 'rect') {
-    const x = Math.min(x1, x2);
-    const y = Math.min(y1, y2);
-    const w = Math.abs(x2 - x1);
-    const h = Math.abs(y2 - y1);
-    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs} />`;
-  }
-  const cx = Math.round(((x1 + x2) / 2) * 10) / 10;
-  const cy = Math.round(((y1 + y2) / 2) * 10) / 10;
-  const r = Math.round((Math.hypot(x2 - x1, y2 - y1) / 2) * 10) / 10;
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" ${attrs} />`;
+  const { tag, attrs } = strokeToSvgSpec(stroke);
+  const attrList = Object.entries(attrs).map(([key, value]) => `${key}="${value}"`).join(' ');
+  return `<${tag} ${attrList} />`;
 }
 
 export function renderSketchSvgString(strokes, { background = '#f4f4f4' } = {}) {
