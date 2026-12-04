@@ -11,3 +11,5 @@ dist/
 .writer-cache/
 .taste-skill/composer/inspect/
 .taste-skill/composer/browser/
+.vscode/
+codingclub.code-workspace
