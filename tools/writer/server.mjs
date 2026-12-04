@@ -1,10 +1,9 @@
 import { isEntryPoint } from './entry-point.mjs';
 import { createServer } from 'node:http';
-import { isIP } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAuth, equalSecret } from './auth.mjs';
+import { createAuth } from './auth.mjs';
 import { createGitPublisher, createSketchPublisher, recoverPublicOutput } from './git-publish.mjs';
 import { createSketchStore } from './sketches.mjs';
 import { SKETCH_LIMITS } from '../../src/lib/sketches.mjs';
@@ -12,6 +11,7 @@ import { withPublishingLock } from './lock.mjs';
 import { sshEnvironment } from './git.mjs';
 import { readBody, readPostForm } from '../composer/uploads.mjs';
 import { PublishError } from '../composer/publish.mjs';
+import { applyEditorSecurityHeaders, clientIp, equalSecret, listenLoopback, readJsonBody, sendJson } from '../shared/runtime.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const sharedUI = resolve(directory, '../composer/ui');
@@ -25,13 +25,8 @@ export async function startWriter({ root, stateRoot, passwordFile, publish, appr
   const sketchStore = createSketchStore({ stateRoot });
   let reading = false;
   const server = createServer(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    const send = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    applyEditorSecurityHeaders(res, { includeManifest: true, noindex: true });
+    const send = (status, value) => sendJson(res, status, value);
     const redirect = path => { res.writeHead(303, { Location: path }); res.end(); };
     try {
       if (req.headers.host !== new URL(origin).host) throw new PublishError('Unexpected publishing host.', 403);
@@ -41,25 +36,21 @@ export async function startWriter({ root, stateRoot, passwordFile, publish, appr
       if (!['GET', 'HEAD', 'POST'].includes(req.method)) return send(405, { error: 'Method not allowed.' });
       if (req.method === 'POST' && req.headers.origin !== origin) throw new PublishError('Publishing requests must come from this editor.', 403);
       if (url.pathname === '/write/api/login' && req.method === 'POST') {
-        if (!req.headers['content-type']?.startsWith('application/json')) throw new PublishError('Use the sign-in form.');
-        let input;
-        try { input = JSON.parse((await readBody(req, 8192)).toString()); }
-        catch (error) { if (error instanceof PublishError) throw error; throw new PublishError('The sign-in request could not be read.'); }
-        const forwarded = req.headers['cf-connecting-ip'];
-        const client = typeof forwarded === 'string' && isIP(forwarded) ? forwarded : req.socket.remoteAddress;
-        const cookie = await auth.login(input?.password, client);
+        const input = await readJsonBody(req, readBody, 8192, {
+          typeError: 'Use the sign-in form.',
+          parseError: 'The sign-in request could not be read.',
+        });
+        const cookie = await auth.login(input?.password, clientIp(req));
         if (!cookie) throw new PublishError('That password was not accepted.', 401);
         res.setHeader('Set-Cookie', cookie);
         return send(200, { signedIn: true });
       }
       if (url.pathname === '/write/api/public/sketch' && req.method === 'POST') {
-        if (!req.headers['content-type']?.startsWith('application/json')) throw new PublishError('Send sketch data as JSON.');
-        let input;
-        try { input = JSON.parse((await readBody(req, SKETCH_LIMITS.maxBodyBytes)).toString()); }
-        catch (error) { if (error instanceof PublishError) throw error; throw new PublishError('The sketch request could not be read.'); }
-        const forwarded = req.headers['cf-connecting-ip'];
-        const client = typeof forwarded === 'string' && isIP(forwarded) ? forwarded : req.socket.remoteAddress;
-        await sketchStore.submit(input, client);
+        const input = await readJsonBody(req, readBody, SKETCH_LIMITS.maxBodyBytes, {
+          typeError: 'Send sketch data as JSON.',
+          parseError: 'The sketch request could not be read.',
+        });
+        await sketchStore.submit(input, clientIp(req));
         return send(201, { ok: true, message: 'Sketch received! It will appear on the wall once approved.' });
       }
       const session = await auth.session(req.headers.cookie);
@@ -71,15 +62,13 @@ export async function startWriter({ root, stateRoot, passwordFile, publish, appr
         if (!equalSecret(req.headers['x-writer-csrf'], session.csrf)) throw new PublishError('Refresh this editor before publishing.', 403);
         if (url.pathname === '/write/api/logout') { res.setHeader('Set-Cookie', await auth.logout(req.headers.cookie)); return send(200, { signedIn: false }); }
         if (url.pathname === '/write/api/sketches/reject') {
-          let input;
-          try { input = JSON.parse((await readBody(req, 1024)).toString()); } catch { throw new PublishError('Invalid sketch request.'); }
+          const input = await readJsonBody(req, readBody, 1024, { parseError: 'Invalid sketch request.' });
           await sketchStore.removePending(input?.id);
           return send(200, { ok: true });
         }
         if (url.pathname === '/write/api/sketches/approve') {
           if (typeof approveSketch !== 'function') throw new PublishError('Sketch publishing is not configured.', 501);
-          let input;
-          try { input = JSON.parse((await readBody(req, 1024)).toString()); } catch { throw new PublishError('Invalid sketch request.'); }
+          const input = await readJsonBody(req, readBody, 1024, { parseError: 'Invalid sketch request.' });
           const pending = await sketchStore.takePending(input?.id);
           const result = await approveSketch(pending);
           await sketchStore.removePending(pending.id);
@@ -123,7 +112,7 @@ export async function startWriter({ root, stateRoot, passwordFile, publish, appr
     }
   });
   server.requestTimeout = 240000;
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  await listenLoopback(server, port);
   const listenerOrigin = `http://127.0.0.1:${server.address().port}`;
   if (insecureLocalhost && !origin) origin = listenerOrigin;
   return { server, origin: listenerOrigin, publicOrigin: origin };

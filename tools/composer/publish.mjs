@@ -2,21 +2,19 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, rename, rm, access, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
-import { createRequire } from 'node:module';
 import { PublishError } from './errors.mjs';
+import { UUID_RE, resolveAstroBin, resolveAstroSharp, slugify } from '../shared/runtime.mjs';
 export { PublishError } from './errors.mjs';
 
 // Reuse the image processor installed with Astro, without a second image toolchain.
-const require = createRequire(import.meta.url);
-const sharp = require(require.resolve('sharp', { paths: [require.resolve('astro/package.json')] }));
+const sharp = resolveAstroSharp();
 export const limits = { photos: 8, imageBytes: 15 * 1024 * 1024, bodyBytes: 125 * 1024 * 1024, text: 20000, title: 120 };
 
 const exists = async path => access(path).then(() => true, () => false);
 
 export function runBuild(root, output, { env = {}, logFile = join(root, '.local-composer/last-build.log'), remote = false } = {}) {
   return new Promise((resolve, reject) => {
-    const astroPackage = require('astro/package.json');
-    const astro = join(dirname(require.resolve('astro/package.json')), astroPackage.bin.astro);
+    const astro = resolveAstroBin();
     const child = spawn(process.execPath, [astro, 'build', '--outDir', output], {
       cwd: root, env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -38,7 +36,7 @@ export function runBuild(root, output, { env = {}, logFile = join(root, '.local-
 }
 
 export function normalisePost({ id, title, text, photos = [] }) {
-    if (typeof id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) throw new PublishError('Reopen the composer and try again.');
+    if (typeof id !== 'string' || !UUID_RE.test(id)) throw new PublishError('Reopen the composer and try again.');
     if (typeof title !== 'string' || !title.trim() || title.trim().length > limits.title) throw new PublishError('Add a title of 1–120 characters.');
     if (typeof text !== 'string' || !text.trim() || text.length > limits.text) throw new PublishError('Write a post of 1–20,000 characters.');
     if (!Array.isArray(photos) || photos.length > limits.photos) throw new PublishError('Attach no more than 8 photos.');
@@ -74,7 +72,7 @@ export function createPublisher({ root, build = runBuild, now = () => new Date()
         return receipt.result;
       }
       const date = now().toISOString();
-      const name = title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'post';
+      const name = slugify(title, 'post', 60);
       const slug = `${date.slice(0, 10)}-${name}-${id}`;
       staging = join(state, `staging-${id}`);
       assets = join(root, 'src/assets/posts', slug);

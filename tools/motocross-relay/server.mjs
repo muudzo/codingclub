@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { isEntryPoint } from '../writer/entry-point.mjs';
+import { listenLoopback, sendJson } from '../shared/runtime.mjs';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -65,9 +65,7 @@ export async function startRelay({ port = 3211, host = '127.0.0.1', maxRooms = 3
   const rooms = new Map();
   const server = createServer((req, res) => {
     if (req.url === '/play/motocross-gp/ws/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
-      return;
+      return sendJson(res, 200, { ok: true, rooms: rooms.size });
     }
     res.writeHead(426, { 'Content-Type': 'text/plain' });
     res.end('WebSocket upgrade required');
@@ -159,6 +157,11 @@ export async function startRelay({ port = 3211, host = '127.0.0.1', maxRooms = 3
         if (msg.type === 'join') {
           leaveCurrent(client);
           const rawCode = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : 'AUTO';
+          const createRoom = code => {
+            const created = { code, trackIndex: 0, started: false, clients: [] };
+            rooms.set(code, created);
+            return created;
+          };
           let room = null;
           if (rawCode === 'AUTO' || !rawCode) {
             for (const candidate of rooms.values()) {
@@ -168,15 +171,13 @@ export async function startRelay({ port = 3211, host = '127.0.0.1', maxRooms = 3
               if (rooms.size >= maxRooms) { send(client, { type: 'error', error: 'Rooms are full. Try again shortly.' }); continue; }
               const code = makeRoomCode(rooms);
               if (!code) { send(client, { type: 'error', error: 'Could not allocate room.' }); continue; }
-              room = { code, trackIndex: 0, started: false, clients: [] };
-              rooms.set(code, room);
+              room = createRoom(code);
             }
           } else if (/^[A-Z0-9]{4}$/.test(rawCode)) {
             room = rooms.get(rawCode);
             if (!room) {
               if (rooms.size >= maxRooms) { send(client, { type: 'error', error: 'Rooms are full. Try again shortly.' }); continue; }
-              room = { code: rawCode, trackIndex: 0, started: false, clients: [] };
-              rooms.set(rawCode, room);
+              room = createRoom(rawCode);
             } else if (room.clients.length >= maxPlayers) {
               send(client, { type: 'error', error: `Room ${rawCode} is full.` });
               continue;
@@ -223,11 +224,11 @@ export async function startRelay({ port = 3211, host = '127.0.0.1', maxRooms = 3
     socket.on('error', () => leaveCurrent(client));
   });
 
-  await new Promise(r => server.listen(port, host, r));
+  await listenLoopback(server, port, host);
   return { server, port: server.address().port, rooms };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url)) {
   const port = Number(process.env.MOTOCROSS_RELAY_PORT || 3211);
   await startRelay({ port });
   console.log(`Motocross relay listening on 127.0.0.1:${port}`);

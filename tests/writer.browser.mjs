@@ -1,17 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
 import { chromium } from 'playwright-core';
 import { writePasswordFile } from '../tools/writer/auth.mjs';
 import { startWriter } from '../tools/writer/server.mjs';
 import { normalisePost } from '../tools/composer/publish.mjs';
+import { closeHttpServer, createPngBuffer, repositoryRoot } from './helpers/site-fixture.mjs';
 
 test('the phone editor preserves photos and retries through browsing and expired sessions at six screen sizes', { timeout: 180000 }, async t => {
   if (!process.env.CHROME_PATH) throw new Error('Set CHROME_PATH to an already installed Chrome/Chromium executable. No browser is downloaded by this test.');
-  const root = resolve(import.meta.dirname, '..');
+  const root = repositoryRoot;
   const stateRoot = await mkdtemp(join(tmpdir(), 'writer-browser-'));
   const passwordFile = join(stateRoot, 'owner.json');
   const password = 'Isolated-browser-fixture-password';
@@ -27,17 +27,14 @@ test('the phone editor preserves photos and retries through browsing and expired
     },
   });
   t.after(async () => {
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    await closeHttpServer(server);
     await rm(stateRoot, { recursive: true, force: true });
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
   t.after(() => browser.close());
   const out = join(root, '.taste-skill/inspect-writer');
   await mkdir(out, { recursive: true });
-  const require = createRequire(import.meta.url);
-  const sharp = require(require.resolve('sharp', { paths: [require.resolve('astro/package.json')] }));
-  const picture = await sharp({ create: { width: 320, height: 200, channels: 3, background: '#d6d6d6' } }).png().toBuffer();
+  const picture = await createPngBuffer({ width: 320, height: 200, background: '#d6d6d6' });
   const sizes = [[1440, 1000], [768, 1000], [390, 844], [414, 896], [414, 715], [896, 414]];
   for (const [width, height] of sizes) {
     const context = await browser.newContext({ viewport: { width, height }, isMobile: width < 600 });

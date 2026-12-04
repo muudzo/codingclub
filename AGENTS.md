@@ -35,6 +35,13 @@ Follow the user's current instructions if they change this workflow.
 - Push the feature branch and merge it into `main` after the feature's required checks pass. Preserve the individual checkpoint commits when merging so they can be reverted independently.
 - Keep the published site on the last verified revision while work is in progress. Record the branch, checkpoint commits, validation and rollback instructions in the feature note.
 
+## Code quality, DRY, and linting
+
+- **Write DRY (Don't Repeat Yourself) code:** Keep shared constants, limits, schemas, formatting helpers, and pure calculations in a single shared module rather than duplicating formulas or magic values across Astro templates, client scripts, server tools, and tests.
+- **Extract repeated workflows cleanly:** Factor duplicated server helpers (HTTP security headers, JSON body parsing, request IP resolution, Git worktree pipelines, and test fixture builders) into small, focused helpers when they share the same responsibility. Avoid speculative mega-abstractions.
+- **Lint every change:** Run `npm run lint` alongside `npm run check`, `npm run build`, and `npm test` before committing each checkpoint or merging to `main`. Keep zero lint errors and zero warnings across `.astro`, `.ts`, `.mjs`, and `.js` files.
+- **Audit dependencies:** Run `npm audit` whenever adding or updating packages.
+
 ## Debugging workflow
 
 Use this systematic debugging workflow for bugs and failed checks:

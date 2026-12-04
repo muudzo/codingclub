@@ -46,7 +46,7 @@ const localPath = Astro.url.pathname.slice(base.length);
       <div class="frame footer-top">
         <div>
           <p>A personal collection.<br />Always room for more.</p>
-          <p class="footer-contact"><a href="mailto:tatendawalter62@gmail.com">tatendawalter62@gmail.com</a> · <a href="https://github.com/muudzo" rel="noopener noreferrer">GitHub</a></p>
+          <p class="footer-contact"><a href={`mailto:${site.email}`}>{site.email}</a> · <a href={site.githubUrl} rel="noopener noreferrer">GitHub</a></p>
         </div>
         <nav aria-label="Footer navigation">
           <a href={href()}>Home</a>
@@ -54,7 +54,7 @@ const localPath = Astro.url.pathname.slice(base.length);
           <a class="footer-easter-egg" href={href('sketch/')}>Leave a sketch</a>
         </nav>
       </div>
-      <div class="frame"><p class="footer-name">tatenda nyemudzo.dev</p></div>
+      <div class="frame"><p class="footer-name">{site.name}</p></div>
     </footer>
     <script is:inline src={href('site-navigation.js')} defer></script>
   </body>

@@ -5,54 +5,38 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  function renderSvg(strokes) {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 800 500');
-    svg.setAttribute('aria-hidden', 'true');
-    const bg = document.createElementNS(SVG_NS, 'rect');
-    bg.setAttribute('width', '800');
-    bg.setAttribute('height', '500');
-    bg.setAttribute('fill', '#f4f4f4');
-    svg.appendChild(bg);
+  function createSvgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  }
 
-    for (const s of strokes) {
-      let node;
-      if (s.tool === 'pen') {
-        if (s.points.length === 1) {
-          node = document.createElementNS(SVG_NS, 'circle');
-          node.setAttribute('cx', String(s.points[0][0]));
-          node.setAttribute('cy', String(s.points[0][1]));
-          node.setAttribute('r', String(s.width / 2));
-          node.setAttribute('fill', s.color);
-          svg.appendChild(node);
-          continue;
-        }
-        node = document.createElementNS(SVG_NS, 'path');
-        node.setAttribute('d', s.points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' '));
-      } else if (s.tool === 'line') {
-        node = document.createElementNS(SVG_NS, 'line');
-        node.setAttribute('x1', String(s.from[0]));
-        node.setAttribute('y1', String(s.from[1]));
-        node.setAttribute('x2', String(s.to[0]));
-        node.setAttribute('y2', String(s.to[1]));
-      } else if (s.tool === 'rect') {
-        node = document.createElementNS(SVG_NS, 'rect');
-        node.setAttribute('x', String(Math.min(s.from[0], s.to[0])));
-        node.setAttribute('y', String(Math.min(s.from[1], s.to[1])));
-        node.setAttribute('width', String(Math.abs(s.to[0] - s.from[0])));
-        node.setAttribute('height', String(Math.abs(s.to[1] - s.from[1])));
-      } else {
-        node = document.createElementNS(SVG_NS, 'circle');
-        node.setAttribute('cx', String((s.from[0] + s.to[0]) / 2));
-        node.setAttribute('cy', String((s.from[1] + s.to[1]) / 2));
-        node.setAttribute('r', String(Math.hypot(s.to[0] - s.from[0], s.to[1] - s.from[1]) / 2));
+  function strokeSpec(s) {
+    if (s.tool === 'pen') {
+      if (s.points.length === 1) {
+        return { tag: 'circle', attrs: { cx: s.points[0][0], cy: s.points[0][1], r: s.width / 2, fill: s.color } };
       }
-      node.setAttribute('fill', 'none');
-      node.setAttribute('stroke', s.color);
-      node.setAttribute('stroke-width', String(s.width));
-      node.setAttribute('stroke-linecap', 'round');
-      node.setAttribute('stroke-linejoin', 'round');
-      svg.appendChild(node);
+      return {
+        tag: 'path',
+        attrs: { d: s.points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' '), fill: 'none', stroke: s.color, 'stroke-width': s.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+      };
+    }
+    const [x1, y1] = s.from;
+    const [x2, y2] = s.to;
+    const strokeAttrs = { fill: 'none', stroke: s.color, 'stroke-width': s.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+    if (s.tool === 'line') return { tag: 'line', attrs: { x1, y1, x2, y2, ...strokeAttrs } };
+    if (s.tool === 'rect') {
+      return { tag: 'rect', attrs: { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), ...strokeAttrs } };
+    }
+    return { tag: 'circle', attrs: { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, r: Math.hypot(x2 - x1, y2 - y1) / 2, ...strokeAttrs } };
+  }
+
+  function renderSvg(strokes) {
+    const svg = createSvgEl('svg', { viewBox: '0 0 800 500', 'aria-hidden': 'true' });
+    svg.appendChild(createSvgEl('rect', { width: 800, height: 500, fill: '#f4f4f4' }));
+    for (const s of strokes) {
+      const { tag, attrs } = strokeSpec(s);
+      svg.appendChild(createSvgEl(tag, attrs));
     }
     return svg;
   }
@@ -108,19 +92,18 @@
 
         const actions = document.createElement('div');
         actions.className = 'sketch-queue-actions';
-        const approveBtn = document.createElement('button');
-        approveBtn.type = 'button';
-        approveBtn.className = 'primary';
-        approveBtn.textContent = 'Approve';
-        approveBtn.addEventListener('click', () => moderate(item.id, 'approve', li));
-
-        const rejectBtn = document.createElement('button');
-        rejectBtn.type = 'button';
-        rejectBtn.className = 'secondary';
-        rejectBtn.textContent = 'Delete';
-        rejectBtn.addEventListener('click', () => moderate(item.id, 'reject', li));
-
-        actions.append(approveBtn, rejectBtn);
+        const makeActionBtn = (label, className, action) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = className;
+          btn.textContent = label;
+          btn.addEventListener('click', () => moderate(item.id, action, li));
+          return btn;
+        };
+        actions.append(
+          makeActionBtn('Approve', 'primary', 'approve'),
+          makeActionBtn('Delete', 'secondary', 'reject'),
+        );
         li.appendChild(actions);
         listEl.appendChild(li);
       }

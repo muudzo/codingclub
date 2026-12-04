@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, stat, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { createAuth, writePasswordFile } from '../tools/writer/auth.mjs';
 import { startWriter, phoneLimits } from '../tools/writer/server.mjs';
 import { normalisePost } from '../tools/composer/publish.mjs';
+import { closeHttpServer, repositoryRoot } from './helpers/site-fixture.mjs';
 
 const password = 'Fixture-only-owner-password-2026';
 async function fixture(t) {
@@ -53,14 +54,14 @@ test('password checking is throttled and sessions expire', async t => {
 test('remote editor requires login, exact host/origin, CSRF and bounded uploads', async t => {
   const paths = await fixture(t);
   const published = [];
-  const { server, origin } = await startWriter({ ...paths, root: resolve(import.meta.dirname, '..'), port: 0, insecureLocalhost: true,
+  const { server, origin } = await startWriter({ ...paths, root: repositoryRoot, port: 0, insecureLocalhost: true,
     publish: async input => {
       const value = normalisePost(input);
       published.push(value);
       return { route: '/blog/fixture-post/', title: value.title };
     },
   });
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(() => closeHttpServer(server));
   const form = () => {
     const value = new FormData();
     value.set('id', randomUUID()); value.set('title', 'Fixture phone post'); value.set('text', 'Only an isolated HTTP fixture.');

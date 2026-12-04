@@ -3,8 +3,8 @@ import { render } from 'astro:content';
 import { Image } from 'astro:assets';
 import type { GetStaticPaths } from 'astro';
 import Base from '../../layouts/Base.astro';
-import { sections, href, formatDate } from '../../site';
-import { publishedEntries, type Entry } from '../../lib/content';
+import { site, sections, href, formatDate } from '../../site';
+import { publishedEntries, formatReadTime, responsiveWidths, type Entry } from '../../lib/content';
 import { experimentStages } from '../../lib/experiments';
 export const getStaticPaths = (async () => {
   const paths = await Promise.all(sections.map(async section => (await publishedEntries(section.id)).map(entry => ({ params: { section: section.id, id: entry.id }, props: { entry } }))));
@@ -25,22 +25,22 @@ const { Content } = await render(entry);
       </div>
       {!(entry.collection === 'blog' && entry.data.plainText) && <p>{entry.data.description}</p>}
       <div class="entry-meta">
-        {entry.collection === 'blog' && <span class="blog-author">Tatenda Nyemudzo</span>}
+        {entry.collection === 'blog' && <span class="blog-author">{site.author}</span>}
         {entry.collection === 'experiments' && <span class="experiment-stage">{experimentStages[entry.data.stage].label}</span>}
         {entry.data.date && <time datetime={entry.data.date.toISOString()}>{formatDate(entry.data.date)}</time>}
-        {entry.collection === 'blog' && <span>{Math.max(1, Math.round(((entry.data.plainText || entry.body || entry.data.description || '').trim().split(/\s+/).filter(Boolean).length) / 200))} min read</span>}
+        {entry.collection === 'blog' && <span>{formatReadTime(entry)}</span>}
         {entry.collection === 'music' && <span>{entry.data.artist}</span>}
         {entry.collection === 'apps' && entry.data.version && <span>Version {entry.data.version}</span>}
         {entry.collection === 'apps' && entry.data.platform && <span>{entry.data.platform}</span>}
       </div>
     </header>
-    {entry.collection === 'photography' && <figure class="photo-figure"><Image src={entry.data.image} alt={entry.data.alt} width={Math.min(1600, entry.data.image.width)} widths={[480, 960, 1600].filter(w => w <= entry.data.image.width)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading="eager" />{entry.data.caption && <figcaption>{entry.data.caption}</figcaption>}</figure>}
+    {entry.collection === 'photography' && <figure class="photo-figure"><Image src={entry.data.image} alt={entry.data.alt} width={Math.min(1600, entry.data.image.width)} widths={responsiveWidths(entry.data.image.width, [480, 960, 1600])} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading="eager" />{entry.data.caption && <figcaption>{entry.data.caption}</figcaption>}</figure>}
     {entry.collection === 'apps' && <div class="download-links" aria-label="Downloads">{entry.data.downloads.map((download, index) => {
       const targetUrl = download.url.startsWith('https://tatendanyemudzo.com/play/') ? href(download.url.slice('https://tatendanyemudzo.com/'.length)) : download.url;
       return <a class:list={['button', index > 0 && 'button-secondary']} href={targetUrl} target={targetUrl.includes('/play/') ? '_blank' : undefined} rel="noopener noreferrer">{download.label}</a>;
     })}</div>}
     {entry.collection === 'music' && <a class="button listen-link" href={entry.data.listenUrl} rel="noopener noreferrer">Listen to the song</a>}
-    {entry.collection === 'experiments' && entry.data.visual && <figure class="photo-figure"><Image src={entry.data.visual.image} alt={entry.data.visual.alt} width={Math.min(1600, entry.data.visual.image.width)} widths={[480, 960, 1600, Math.min(1600, entry.data.visual.image.width)].filter((width, i, widths) => width <= entry.data.visual!.image.width && widths.indexOf(width) === i).sort((a, b) => a - b)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading="eager" /></figure>}
+    {entry.collection === 'experiments' && entry.data.visual && <figure class="photo-figure"><Image src={entry.data.visual.image} alt={entry.data.visual.alt} width={Math.min(1600, entry.data.visual.image.width)} widths={responsiveWidths(entry.data.visual.image.width, [480, 960, 1600], true)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading="eager" /></figure>}
     {entry.collection === 'experiments' && (entry.data.repositoryUrl || entry.data.demoUrl) && <div class="download-links" aria-label="Project links">
       {entry.data.repositoryUrl && <a class="button" href={entry.data.repositoryUrl} rel="noopener noreferrer">View source</a>}
       {entry.data.demoUrl && <a class="button" href={entry.data.demoUrl} rel="noopener noreferrer">Try the prototype</a>}
@@ -49,7 +49,7 @@ const { Content } = await render(entry);
       {entry.collection === 'blog' && entry.data.plainText && entry.data.plainText.split(/\n\s*\n/).map(paragraph => <p class="post-paragraph">{paragraph.split('\n').map((line, i) => <>{i > 0 && <br />}{line}</>)}</p>)}
       <Content />
     </div>
-    {entry.collection === 'apps' && <p><a class="text-link" href={`mailto:tatendawalter62@gmail.com?subject=${encodeURIComponent(`Feedback on ${entry.data.title}`)}`}>Trying this out? Send feedback.</a></p>}
-    {entry.collection === 'blog' && entry.data.photos.length > 0 && <div class="post-photos">{entry.data.photos.map((photo, index) => <figure class="photo-figure"><Image src={photo.image} alt={photo.alt} width={Math.min(1600, photo.image.width)} widths={[480, 960, 1600, Math.min(1600, photo.image.width)].filter((width, i, widths) => width <= photo.image.width && widths.indexOf(width) === i).sort((a, b) => a - b)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading={index === 0 ? 'eager' : 'lazy'} /></figure>)}</div>}
+    {entry.collection === 'apps' && <p><a class="text-link" href={`mailto:${site.email}?subject=${encodeURIComponent(`Feedback on ${entry.data.title}`)}`}>Trying this out? Send feedback.</a></p>}
+    {entry.collection === 'blog' && entry.data.photos.length > 0 && <div class="post-photos">{entry.data.photos.map((photo, index) => <figure class="photo-figure"><Image src={photo.image} alt={photo.alt} width={Math.min(1600, photo.image.width)} widths={responsiveWidths(photo.image.width, [480, 960, 1600], true)} sizes="(max-width: 1280px) 90vw, 1200px" format="webp" loading={index === 0 ? 'eager' : 'lazy'} /></figure>)}</div>}
   </article>
 </Base>

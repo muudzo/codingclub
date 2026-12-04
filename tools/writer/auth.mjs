@@ -4,12 +4,13 @@ import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile, readdir, rm, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { PublishError } from '../composer/errors.mjs';
+import { equalSecret } from '../shared/runtime.mjs';
+export { equalSecret };
 
 const derive = promisify(scrypt);
 const scryptOptions = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
 const duration = 7 * 24 * 60 * 60 * 1000;
 const validHex = (value, length) => typeof value === 'string' && new RegExp(`^[a-f0-9]{${length}}$`).test(value);
-export const equalSecret = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export async function writePasswordFile(path, password, { replace = false } = {}) {
   if (typeof password !== 'string' || password.length < 14 || password.length > 256 || /[\r\n\0]/.test(password)) throw new Error('Choose a publishing password of 14–256 characters.');

@@ -33,11 +33,20 @@
     return Math.round(n * 10) / 10;
   }
 
+  function clampX(v) {
+    return Math.max(0, Math.min(WIDTH, round1(v)));
+  }
+
+  function clampY(v) {
+    return Math.max(0, Math.min(HEIGHT, round1(v)));
+  }
+
   function canvasPoint(event) {
     const rect = canvas.getBoundingClientRect();
-    const x = round1(((event.clientX - rect.left) / rect.width) * WIDTH);
-    const y = round1(((event.clientY - rect.top) / rect.height) * HEIGHT);
-    return [Math.max(0, Math.min(WIDTH, x)), Math.max(0, Math.min(HEIGHT, y))];
+    return [
+      clampX(((event.clientX - rect.left) / rect.width) * WIDTH),
+      clampY(((event.clientY - rect.top) / rect.height) * HEIGHT),
+    ];
   }
 
   function drawStroke(s) {
@@ -131,10 +140,7 @@
   }
 
   function translateStroke(s, dx, dy) {
-    const shift = ([x, y]) => [
-      Math.max(0, Math.min(WIDTH, round1(x + dx))),
-      Math.max(0, Math.min(HEIGHT, round1(y + dy))),
-    ];
+    const shift = ([x, y]) => [clampX(x + dx), clampY(y + dy)];
     if (s.tool === 'pen') {
       return { ...s, points: s.points.map(shift) };
     }
@@ -237,34 +243,32 @@
   canvas.addEventListener('pointerup', finishStroke);
   canvas.addEventListener('pointercancel', finishStroke);
 
-  document.querySelectorAll('[data-tool]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      tool = btn.getAttribute('data-tool') || 'pen';
-      document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-      canvasWrap?.classList.toggle('is-move-tool', tool === 'move');
+  function bindPressedGroup(attribute, onSelect) {
+    const buttons = document.querySelectorAll(`[${attribute}]`);
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        onSelect(btn.getAttribute(attribute));
+        buttons.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      });
     });
+  }
+
+  bindPressedGroup('data-tool', value => {
+    tool = value || 'pen';
+    canvasWrap?.classList.toggle('is-move-tool', tool === 'move');
   });
 
-  document.querySelectorAll('[data-mirror]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      mirror = btn.getAttribute('data-mirror') || 'none';
-      document.querySelectorAll('[data-mirror]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-      redraw();
-    });
+  bindPressedGroup('data-mirror', value => {
+    mirror = value || 'none';
+    redraw();
   });
 
-  document.querySelectorAll('[data-color]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      color = btn.getAttribute('data-color') || '#7d0c14';
-      document.querySelectorAll('[data-color]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-    });
+  bindPressedGroup('data-color', value => {
+    color = value || '#7d0c14';
   });
 
-  document.querySelectorAll('[data-width]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      width = Number(btn.getAttribute('data-width')) || 5;
-      document.querySelectorAll('[data-width]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-    });
+  bindPressedGroup('data-width', value => {
+    width = Number(value) || 5;
   });
 
   document.getElementById('sketch-undo')?.addEventListener('click', () => {
@@ -431,7 +435,7 @@
         if (raw.tool === 'pen') {
           if (!Array.isArray(raw.points) || !raw.points.length || raw.points.length > MAX_POINTS) return null;
           const pts = raw.points.map(p => (Array.isArray(p) && p.length === 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
-            ? [Math.max(0, Math.min(WIDTH, round1(Number(p[0])))), Math.max(0, Math.min(HEIGHT, round1(Number(p[1]))))]
+            ? [clampX(Number(p[0])), clampY(Number(p[1]))]
             : null);
           if (pts.some(p => !p)) return null;
           validStrokes.push({ tool: 'pen', color: raw.color, width: Number(raw.width), points: pts });
@@ -443,8 +447,8 @@
             tool: raw.tool,
             color: raw.color,
             width: Number(raw.width),
-            from: [Math.max(0, Math.min(WIDTH, round1(fx))), Math.max(0, Math.min(HEIGHT, round1(fy)))],
-            to: [Math.max(0, Math.min(WIDTH, round1(tx))), Math.max(0, Math.min(HEIGHT, round1(ty)))],
+            from: [clampX(fx), clampY(fy)],
+            to: [clampX(tx), clampY(ty)],
           });
         }
       }

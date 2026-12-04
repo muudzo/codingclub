@@ -1,5 +1,8 @@
 export const site = {
   name: 'tatenda nyemudzo.dev',
+  author: 'Tatenda Nyemudzo',
+  email: 'tatendawalter62@gmail.com',
+  githubUrl: 'https://github.com/muudzo',
   description: 'Apps, music, photographs, and thoughts from Tatenda Nyemudzo.',
 };
 
