@@ -220,3 +220,98 @@ test('createTrackSceneGroup builds a Three.js Group with road, gantry, bridge pi
   assert.ok(sceneGroup.getObjectByName('trees').children.length === 4);
   assert.ok(sceneGroup.getObjectByName('walls').children.length > 0);
 });
+
+test('overlapping pen loops, near-parallel passes, and crossed lines stay fluid with zero folded edges or road-blocking walls', () => {
+  const cases = [
+    {
+      name: 'overlappingPenLoop',
+      strokes: [
+        {
+          tool: 'pen',
+          color: '#7d0c14',
+          width: 5,
+          points: [
+            [140, 260], [220, 120], [420, 110], [560, 210], [360, 260],
+            [340, 250], [580, 240], [660, 360], [460, 410], [310, 270],
+            [240, 390], [110, 340], [150, 240], [180, 180],
+          ],
+        },
+        { tool: 'pen', color: '#1f1c1c', width: 5, points: [[260, 140], [440, 360]] },
+      ],
+    },
+    {
+      name: 'nearParallelPasses',
+      strokes: [
+        {
+          tool: 'pen',
+          color: '#7d0c14',
+          width: 5,
+          points: [
+            [120, 120], [680, 120], [680, 230], [220, 230],
+            [220, 255], [680, 255], [680, 400], [120, 400],
+          ],
+        },
+      ],
+    },
+    {
+      name: 'crossedLines',
+      strokes: [
+        { tool: 'line', color: '#7d0c14', width: 5, from: [120, 120], to: [680, 380] },
+        { tool: 'line', color: '#7d0c14', width: 5, from: [680, 380], to: [680, 120] },
+        { tool: 'line', color: '#7d0c14', width: 5, from: [680, 120], to: [120, 380] },
+        { tool: 'line', color: '#7d0c14', width: 5, from: [120, 380], to: [120, 120] },
+      ],
+    },
+  ];
+
+  for (const { name, strokes } of cases) {
+    const track = buildTrackData(strokes);
+    assert.equal(track.ok, true, `${name}: expected valid track`);
+    const n = track.points.length;
+    const halfW = track.roadWidth / 2;
+
+    let maxCurv = 0;
+    let foldedEdges = 0;
+    let maxSlope = 0;
+    let sameLevelOverlaps = 0;
+
+    for (let i = 0; i < n; i += 1) {
+      maxCurv = Math.max(maxCurv, Math.abs(track.curvatures[i]));
+      const j = (i + 1) % n;
+      const dx = track.points[j].x - track.points[i].x;
+      const dz = track.points[j].z - track.points[i].z;
+      const dy = track.points[j].y - track.points[i].y;
+      const ds = Math.hypot(dx, dz) || 1;
+      maxSlope = Math.max(maxSlope, Math.abs(dy / ds));
+
+      for (const offset of [-halfW, halfW]) {
+        const ex = (track.points[j].x + track.normals[j].x * offset) - (track.points[i].x + track.normals[i].x * offset);
+        const ez = (track.points[j].z + track.normals[j].z * offset) - (track.points[i].z + track.normals[i].z * offset);
+        if (ex * dx + ez * dz <= 0) foldedEdges += 1;
+      }
+
+      for (let k = i + 20; k < n; k += 1) {
+        if (Math.min(Math.abs(i - k), n - Math.abs(i - k)) < 20) continue;
+        const d2 = Math.hypot(track.points[i].x - track.points[k].x, track.points[i].z - track.points[k].z);
+        if (d2 < track.roadWidth * 0.85 && Math.abs(track.points[i].y - track.points[k].y) < 3.0) {
+          sameLevelOverlaps += 1;
+        }
+      }
+    }
+
+    assert.equal(foldedEdges, 0, `${name}: expected 0 folded road edges, got ${foldedEdges}`);
+    assert.equal(sameLevelOverlaps, 0, `${name}: expected 0 same-level overlaps, got ${sameLevelOverlaps}`);
+    assert.ok(maxCurv <= 0.14, `${name}: expected smooth curvature <= 0.14, got ${maxCurv}`);
+    assert.ok(maxSlope <= 0.22, `${name}: expected gentle bridge slope <= 0.22, got ${maxSlope}`);
+
+    // Any remaining walls must stay clear of the asphalt roadway
+    for (const wall of track.features.walls) {
+      for (const wp of wall.points) {
+        for (const tp of track.points) {
+          const dist = Math.hypot(wp.x - tp.x, wp.z - tp.z);
+          assert.ok(dist >= track.roadWidth * 0.6, `${name}: wall point intruded onto road (dist=${dist})`);
+        }
+      }
+    }
+  }
+});
