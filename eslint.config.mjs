@@ -14,6 +14,7 @@ export default [
       '.taste-skill/**',
       'node_modules/**',
       'public/play/**',
+      'public/track3d/vendor/**',
       'design-previews/**',
     ],
   },
@@ -46,6 +47,15 @@ export default [
     languageOptions: {
       globals: {
         ...globals.node,
+        ...globals.browser,
+      },
+    },
+  },
+  {
+    files: ['public/track3d/*.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: {
         ...globals.browser,
       },
     },
