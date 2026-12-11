@@ -12,7 +12,7 @@ const sketches = (await getCollection('sketches'))
   <div class="frame collection-page">
     <header class="page-heading">
       <h1>Sketchbook</h1>
-      <p>You found the quiet corner. Draw something with lines and shapes, download it as an SVG or PDF, or send it to the wall.</p>
+      <p>You found the quiet corner. Draw lines and shapes, turn your drawing into a 3D race track against AI, download SVG or PDF, or send it to the wall.</p>
     </header>
 
     <section class="sketch-studio" aria-label="Drawing studio">
@@ -52,6 +52,7 @@ const sketches = (await getCollection('sketches'))
 
       <div class="sketch-actions">
         <div class="sketch-export-group">
+          <button type="button" class="button" id="sketch-race-3d" data-track3d-base={href('track3d/')}>Race in 3D</button>
           <button type="button" class="button button-secondary" id="sketch-download-svg">Download SVG</button>
           <button type="button" class="button button-secondary" id="sketch-download-pdf">Download PDF</button>
           <button type="button" class="button button-secondary" id="sketch-copy-link">Copy share link</button>

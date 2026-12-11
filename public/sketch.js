@@ -391,6 +391,31 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const race3dBtn = document.getElementById('sketch-race-3d');
+  race3dBtn?.addEventListener('click', async () => {
+    const base = race3dBtn.getAttribute('data-track3d-base') || '/track3d/';
+    const moduleUrl = `${base}track3d-app.mjs`;
+    const cssHref = `${base}track3d.css`;
+    setStatus('Loading 3D race track...');
+    try {
+      const mod = await import(moduleUrl);
+      setStatus('');
+      mod.openRaceOverlay({
+        strokes: strokes.map(s => (
+          s.tool === 'pen'
+            ? { ...s, points: s.points.map(([x, y]) => [x, y]) }
+            : { ...s, from: [...s.from], to: [...s.to] }
+        )),
+        cssHref,
+        onClose: () => {
+          setStatus('');
+        },
+      });
+    } catch {
+      setStatus('Could not load the 3D race track right now.', true);
+    }
+  });
+
   document.getElementById('sketch-download-svg')?.addEventListener('click', () => {
     if (!strokes.length) return setStatus('Draw something first before downloading.', true);
     triggerDownload(buildSvg(), 'image/svg+xml;charset=utf-8', 'tatenda-sketch.svg');

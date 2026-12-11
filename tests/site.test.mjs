@@ -35,7 +35,7 @@ function filesBelow(root) {
 }
 
 function isPlayAsset(file) {
-  return file.includes(`${join('dist', 'play')}`);
+  return file.includes(`${join('dist', 'play')}`) || file.includes(`${join('dist', 'track3d')}`);
 }
 
 function assertLocalLinks(root, base = '/') {
