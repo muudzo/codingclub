@@ -1,0 +1,661 @@
+/* TATE DOODLES — 3D Race Track UI & HUD */
+
+body.has-track3d-open {
+  overflow: hidden;
+}
+
+body.track3d-standalone-body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #dfe9f3;
+}
+
+.track3d-standalone,
+.track3d-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  background: #dfe9f3;
+  overflow: hidden;
+}
+
+.track3d-overlay {
+  z-index: 9999;
+}
+
+.track3d-root {
+  --t3d-bg: #e2e2e2;
+  --t3d-surface: #f4f4f4;
+  --t3d-glass: rgba(244, 244, 244, 0.84);
+  --t3d-glass-strong: rgba(244, 244, 244, 0.94);
+  --t3d-oxblood: #7d0c14;
+  --t3d-oxblood-hover: #640910;
+  --t3d-charcoal: #1f1c1c;
+  --t3d-muted: #5a5252;
+  --t3d-border: rgba(31, 28, 28, 0.14);
+  --t3d-shadow: 0 10px 28px rgba(31, 28, 28, 0.14);
+  --t3d-boost: #d96b1f;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--t3d-charcoal);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  box-sizing: border-box;
+}
+
+.track3d-root *,
+.track3d-root *::before,
+.track3d-root *::after {
+  box-sizing: border-box;
+}
+
+.track3d-root [hidden] {
+  display: none !important;
+}
+
+.track3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Top HUD bar */
+
+.track3d-hud-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 10px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right))
+    0
+    max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.track3d-hud-left,
+.track3d-hud-center,
+.track3d-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+}
+
+.track3d-hud-left {
+  justify-content: flex-start;
+}
+
+.track3d-hud-center {
+  justify-content: center;
+}
+
+.track3d-hud-right {
+  justify-content: flex-end;
+}
+
+.track3d-glass {
+  background: var(--t3d-glass);
+  border: 1px solid var(--t3d-border);
+  box-shadow: var(--t3d-shadow);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+
+/* Buttons & segmented controls */
+
+.track3d-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--t3d-border);
+  background: var(--t3d-glass);
+  color: var(--t3d-charcoal);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(31, 28, 28, 0.1);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.track3d-btn:hover {
+  background: var(--t3d-glass-strong);
+  border-color: rgba(31, 28, 28, 0.28);
+}
+
+.track3d-btn:active {
+  transform: scale(0.97);
+}
+
+.track3d-btn:focus-visible,
+.track3d-seg-btn:focus-visible,
+.track3d-touch-btn:focus-visible {
+  outline: 3px solid var(--t3d-oxblood);
+  outline-offset: 2px;
+}
+
+.track3d-btn-primary {
+  background: var(--t3d-oxblood);
+  border-color: var(--t3d-oxblood);
+  color: var(--t3d-surface);
+  box-shadow: 0 6px 18px rgba(125, 12, 20, 0.28);
+}
+
+.track3d-btn-primary:hover {
+  background: var(--t3d-oxblood-hover);
+  border-color: var(--t3d-oxblood-hover);
+}
+
+.track3d-btn-secondary {
+  background: var(--t3d-bg);
+  border-color: rgba(31, 28, 28, 0.2);
+  color: var(--t3d-charcoal);
+}
+
+.track3d-btn-secondary:hover {
+  background: #d5d5d5;
+}
+
+.track3d-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(31, 28, 28, 0.08);
+  color: var(--t3d-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.track3d-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 13px;
+  gap: 2px;
+}
+
+.track3d-seg-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--t3d-muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.track3d-seg-btn:hover {
+  color: var(--t3d-charcoal);
+  background: rgba(31, 28, 28, 0.06);
+}
+
+.track3d-seg-btn[aria-pressed='true'] {
+  background: var(--t3d-oxblood);
+  color: var(--t3d-surface);
+  box-shadow: 0 2px 8px rgba(125, 12, 20, 0.24);
+}
+
+/* Telemetry Pill */
+
+.track3d-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.track3d-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.track3d-stat-pos {
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--t3d-oxblood);
+}
+
+.track3d-stat-lap {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--t3d-charcoal);
+}
+
+.track3d-stat-time {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--t3d-muted);
+  min-width: 58px;
+  text-align: right;
+}
+
+.track3d-stat-speed {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(31, 28, 28, 0.07);
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--t3d-charcoal);
+  min-width: 78px;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.track3d-stat-speed.is-boosting {
+  background: var(--t3d-boost);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(217, 107, 31, 0.28), 0 0 16px rgba(217, 107, 31, 0.5);
+}
+
+.track3d-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--t3d-border);
+  flex: none;
+}
+
+/* Minimap */
+
+.track3d-minimap-wrap {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 10;
+  padding: 6px;
+  border-radius: 16px;
+  pointer-events: none;
+}
+
+.track3d-minimap {
+  display: block;
+  width: 170px;
+  height: 120px;
+  border-radius: 10px;
+}
+
+/* Controls hint */
+
+.track3d-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--t3d-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Touch Controls */
+
+.track3d-touch-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  display: none;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding:
+    0
+    max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.track3d-touch-group {
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.track3d-touch-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 64px;
+  min-height: 58px;
+  padding: 0 16px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(31, 28, 28, 0.2);
+  background: rgba(244, 244, 244, 0.88);
+  color: var(--t3d-charcoal);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 20px rgba(31, 28, 28, 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.08s ease;
+}
+
+.track3d-touch-gas {
+  background: rgba(125, 12, 20, 0.9);
+  border-color: var(--t3d-oxblood);
+  color: var(--t3d-surface);
+}
+
+.track3d-touch-btn.is-active,
+.track3d-touch-btn:active {
+  transform: scale(0.94);
+  background: var(--t3d-charcoal);
+  color: var(--t3d-surface);
+}
+
+.track3d-touch-gas.is-active,
+.track3d-touch-gas:active {
+  background: var(--t3d-oxblood-hover);
+}
+
+/* Countdown Banner */
+
+.track3d-countdown {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  padding: 12px 34px;
+  border-radius: 22px;
+  background: rgba(244, 244, 244, 0.9);
+  border: 2px solid rgba(125, 12, 20, 0.25);
+  box-shadow: 0 18px 44px rgba(31, 28, 28, 0.22);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--t3d-oxblood);
+  font-size: clamp(3rem, 8vw, 5.2rem);
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  pointer-events: none;
+  animation: track3d-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.track3d-countdown.is-go {
+  background: var(--t3d-oxblood);
+  border-color: var(--t3d-oxblood);
+  color: var(--t3d-surface);
+}
+
+@keyframes track3d-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.62);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Modal Overlays (Empty Track, Finish Podium, WebGL Fallback) */
+
+.track3d-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(20px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+  background: rgba(31, 28, 28, 0.36);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.track3d-modal-card {
+  width: min(100%, 460px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 26px 24px 24px;
+  border-radius: 20px;
+  background: var(--t3d-surface);
+  border: 1px solid rgba(31, 28, 28, 0.14);
+  box-shadow: 0 24px 60px rgba(31, 28, 28, 0.28);
+  color: var(--t3d-charcoal);
+}
+
+.track3d-modal-eyebrow {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3d-oxblood);
+}
+
+.track3d-modal-title {
+  margin: 0 0 10px;
+  font-size: clamp(1.45rem, 3vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--t3d-charcoal);
+}
+
+.track3d-modal-body {
+  margin: 0 0 20px;
+  font-size: 0.96rem;
+  line-height: 1.5;
+  color: var(--t3d-muted);
+}
+
+.track3d-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.track3d-modal-actions .track3d-btn {
+  flex: 1 1 160px;
+  min-height: 46px;
+}
+
+/* Finish Standings Table */
+
+.track3d-standings {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.track3d-standings th,
+.track3d-standings td {
+  padding: 10px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--t3d-border);
+  font-size: 0.92rem;
+}
+
+.track3d-standings th {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--t3d-muted);
+}
+
+.track3d-standings td:last-child,
+.track3d-standings th:last-child {
+  text-align: right;
+}
+
+.track3d-standing-row.is-player {
+  background: rgba(125, 12, 20, 0.08);
+  font-weight: 700;
+}
+
+.track3d-racer-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track3d-racer-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(31, 28, 28, 0.22);
+  flex: none;
+}
+
+/* Responsive & Touch Viewports */
+
+@media (max-width: 900px), (pointer: coarse) {
+  .track3d-touch-controls {
+    display: flex;
+  }
+
+  .track3d-hint {
+    display: none;
+  }
+
+  .track3d-minimap-wrap {
+    bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 900px) {
+  .track3d-hud-top {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      0
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .track3d-hud-left,
+  .track3d-hud-center,
+  .track3d-hud-right {
+    justify-content: space-between;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .track3d-hud-center {
+    justify-content: center;
+  }
+
+  .track3d-telemetry {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+  }
+
+  .track3d-btn {
+    padding: 0 11px;
+    font-size: 0.84rem;
+  }
+
+  .track3d-kbd {
+    display: none;
+  }
+
+  .track3d-minimap {
+    width: 128px;
+    height: 90px;
+  }
+}
+
+@media (max-width: 480px) {
+  .track3d-seg-btn {
+    min-width: 44px;
+    padding: 0 9px;
+    font-size: 0.8rem;
+  }
+
+  .track3d-touch-btn {
+    min-width: 56px;
+    min-height: 54px;
+    padding: 0 12px;
+    font-size: 0.92rem;
+  }
+
+  .track3d-stat-time {
+    display: none;
+  }
+
+  .track3d-divider-time {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track3d-btn,
+  .track3d-seg-btn,
+  .track3d-touch-btn,
+  .track3d-stat-speed,
+  .track3d-countdown {
+    animation: none !important;
+    transition: none !important;
+  }
+}
