@@ -1068,6 +1068,7 @@ export function mountTrack3D(
       if (!rig) continue;
 
       const pose = racer.pose;
+      rig.group.rotation.order = 'YXZ';
       rig.group.position.set(pose.x, pose.y + ROAD_SURFACE_LIFT, pose.z);
       rig.group.rotation.set(pose.pitch, pose.yaw, pose.roll);
 

@@ -6,9 +6,11 @@ export const MIN_TRACK_LENGTH = 80;
 export const TRACK_SAMPLES = 240;
 
 const LINE_CHAIN_TOLERANCE_PX = 35;
-const CROSSING_MIN_INDEX_GAP = 18;
+const CROSSING_MIN_INDEX_GAP = 16;
 const BRIDGE_PEAK_HEIGHT = 7.5;
-const BRIDGE_HALF_WIDTH = 20;
+const BRIDGE_MIN_CLEARANCE = 5.2;
+const BRIDGE_RAMP_MIN_SAMPLES = 24;
+const BRIDGE_RAMP_MAX_SAMPLES = 44;
 const BRIDGE_PILLAR_MIN_Y = 1.8;
 const BRIDGE_PILLAR_STEP = 6;
 const ROAD_FEATURE_FACTOR = 0.72;
@@ -282,14 +284,113 @@ function catmullRomCentripetal(p0, p1, p2, p3, u) {
   return lerpPt(b1, b2, t1, t2);
 }
 
-function smoothAndResampleClosedLoop(rawPts, sampleCount) {
+function taubinSmoothClosed2D(pts, iterations = 8, lambda = 0.45, mu = -0.47) {
+  let curr = pts.map(p => ({ x: p.x, z: p.z }));
+  const n = curr.length;
+  if (n < 5) return curr;
+
+  const step = (src, weight) => {
+    const out = new Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const prev = src[(i - 1 + n) % n];
+      const p = src[i];
+      const next = src[(i + 1) % n];
+      const avgX = (prev.x + next.x) * 0.5;
+      const avgZ = (prev.z + next.z) * 0.5;
+      out[i] = {
+        x: p.x + (avgX - p.x) * weight,
+        z: p.z + (avgZ - p.z) * weight,
+      };
+    }
+    return out;
+  };
+
+  for (let iter = 0; iter < iterations; iter += 1) {
+    curr = step(curr, lambda);
+    curr = step(curr, mu);
+  }
+  return curr;
+}
+
+function relaxSharpTurnsClosed2D(pts, maxCurvature, maxPasses = 120) {
+  let curr = pts.map(p => ({ x: p.x, z: p.z }));
+  const n = curr.length;
+  if (n < 12) return curr;
+
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    let anySharp = false;
+    const nextPts = curr.map(p => ({ x: p.x, z: p.z }));
+
+    for (let i = 0; i < n; i += 1) {
+      const prev1 = curr[(i - 1 + n) % n];
+      const p = curr[i];
+      const next1 = curr[(i + 1) % n];
+      const prev2 = curr[(i - 2 + n) % n];
+      const next2 = curr[(i + 2) % n];
+
+      const v1x = p.x - prev1.x;
+      const v1z = p.z - prev1.z;
+      const v2x = next1.x - p.x;
+      const v2z = next1.z - p.z;
+      const len1 = Math.hypot(v1x, v1z);
+      const len2 = Math.hypot(v2x, v2z);
+      if (len1 < 1e-4 || len2 < 1e-4) continue;
+
+      const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1z * v2z) / (len1 * len2)));
+      const turnAngle = Math.acos(dot);
+      const ds = (len1 + len2) * 0.5;
+      const localCurv = turnAngle / Math.max(0.25, ds);
+
+      const w1x = p.x - prev2.x;
+      const w1z = p.z - prev2.z;
+      const w2x = next2.x - p.x;
+      const w2z = next2.z - p.z;
+      const wLen1 = Math.hypot(w1x, w1z);
+      const wLen2 = Math.hypot(w2x, w2z);
+      const wDot = wLen1 > 1e-4 && wLen2 > 1e-4
+        ? Math.max(-1, Math.min(1, (w1x * w2x + w1z * w2z) / (wLen1 * wLen2)))
+        : 1;
+      const wideCurv = Math.acos(wDot) / Math.max(0.5, (wLen1 + wLen2) * 0.5);
+
+      const effectiveCurv = Math.max(localCurv, wideCurv);
+      if (effectiveCurv > maxCurvature) {
+        anySharp = true;
+        const excess = Math.min(1, (effectiveCurv - maxCurvature) / maxCurvature);
+        const blend = 0.38 + 0.42 * excess;
+        if (effectiveCurv > maxCurvature * 1.4) {
+          const prev4 = curr[(i - 4 + n) % n];
+          const next4 = curr[(i + 4) % n];
+          const avgX = (prev4.x + prev2.x + prev1.x + next1.x + next2.x + next4.x) / 6;
+          const avgZ = (prev4.z + prev2.z + prev1.z + next1.z + next2.z + next4.z) / 6;
+          nextPts[i].x = p.x + (avgX - p.x) * blend;
+          nextPts[i].z = p.z + (avgZ - p.z) * blend;
+        } else {
+          const avgX = (prev2.x + prev1.x + next1.x + next2.x) * 0.25;
+          const avgZ = (prev2.z + prev1.z + next1.z + next2.z) * 0.25;
+          nextPts[i].x = p.x + (avgX - p.x) * blend;
+          nextPts[i].z = p.z + (avgZ - p.z) * blend;
+        }
+      }
+    }
+
+    curr = nextPts;
+    if (!anySharp) break;
+    if (pass % 3 === 2) {
+      curr = resampleClosed2D(curr, n);
+    }
+  }
+
+  return resampleClosed2D(curr, n);
+}
+
+function smoothAndResampleClosedLoop(rawPts, sampleCount, roadWidth = DEFAULT_ROAD_WIDTH) {
   let control = deduplicatePoints(rawPts, 0.25);
   if (control.length > 64) {
     control = resampleClosed2D(control, 64);
   }
   // Subdivide any very long closing/straight jumps so Catmull-Rom doesn't bulge
   const subdivided = [];
-  const maxStep = 18;
+  const maxStep = 14;
   for (let i = 0; i < control.length; i += 1) {
     const a = control[i];
     const b = control[(i + 1) % control.length];
@@ -318,7 +419,18 @@ function smoothAndResampleClosedLoop(rawPts, sampleCount) {
     }
   }
 
-  return resampleClosed2D(dense, sampleCount);
+  let resampled = resampleClosed2D(dense, sampleCount);
+  // Taubin fairing removes rigid kinks and jagged hand-drawn overlaps without shrinking the loop
+  resampled = taubinSmoothClosed2D(resampled, 8, 0.44, -0.46);
+  resampled = resampleClosed2D(resampled, sampleCount);
+
+  // Enforce a safe turning radius larger than road half-width + curb so the 3D ribbon never folds
+  const minTurnRadius = roadWidth * 0.78 + 2.0;
+  const maxCurvature = 1 / minTurnRadius;
+  resampled = relaxSharpTurnsClosed2D(resampled, maxCurvature, 120);
+  // Gentle final fairing pass so transitions between straightaways and relaxed bends feel fluid
+  resampled = taubinSmoothClosed2D(resampled, 4, 0.32, -0.33);
+  return resampleClosed2D(resampled, sampleCount);
 }
 
 function signedArea2D(pts) {
@@ -355,76 +467,214 @@ function segmentsIntersect2D(a, b, c, d) {
   return null;
 }
 
+function circularMeanIndex(indices, n) {
+  let sinSum = 0;
+  let cosSum = 0;
+  for (const idx of indices) {
+    const angle = (idx / n) * Math.PI * 2;
+    sinSum += Math.sin(angle);
+    cosSum += Math.cos(angle);
+  }
+  const meanAngle = Math.atan2(sinSum, cosSum);
+  const wrapped = ((meanAngle / (Math.PI * 2)) * n + n) % n;
+  return wrapped;
+}
+
 function applyOverpassBridges(points, roadWidth) {
   const n = points.length;
-  const rawCrossings = [];
+  const rawOverlaps = [];
+  const proximityDist = roadWidth * 1.05;
+  const proximityDistSq = proximityDist * proximityDist;
 
+  // Dynamic minimum sample gap based on road width so adjacent curve points aren't flagged
+  const sampleSpacing = closedPolylinePerimeter(points) / Math.max(1, n);
+  const minIndexGap = Math.max(
+    CROSSING_MIN_INDEX_GAP,
+    Math.ceil((roadWidth * 1.9) / Math.max(0.5, sampleSpacing)),
+  );
+
+  // 1. Detect both exact centerline crossings AND near-overlapping road passes
   for (let i = 0; i < n; i += 1) {
     const a = points[i];
     const b = points[(i + 1) % n];
-    for (let j = i + CROSSING_MIN_INDEX_GAP; j < n; j += 1) {
-      if (cyclicDistance(i, j, n) < CROSSING_MIN_INDEX_GAP) continue;
+    for (let j = i + minIndexGap; j < n; j += 1) {
+      if (cyclicDistance(i, j, n) < minIndexGap) continue;
       const c = points[j];
       const d = points[(j + 1) % n];
       const hit = segmentsIntersect2D(a, b, c, d);
       if (hit) {
-        rawCrossings.push({ i: i + hit.t, j: j + hit.u });
+        rawOverlaps.push({ i: i + hit.t, j: j + hit.u, exact: true });
+        continue;
+      }
+      const dx = c.x - a.x;
+      const dz = c.z - a.z;
+      if (dx * dx + dz * dz < proximityDistSq) {
+        rawOverlaps.push({ i, j, exact: false });
       }
     }
   }
 
-  if (rawCrossings.length === 0) {
+  if (rawOverlaps.length === 0) {
     return { hasBridge: false, bridgePillars: [] };
   }
 
-  // Group adjacent detections into distinct crossing clusters
+  // 2. Group adjacent overlap detections using circular-safe clustering
   const clusters = [];
-  for (const hit of rawCrossings) {
+  for (const hit of rawOverlaps) {
     let matched = null;
     for (const cluster of clusters) {
       if (
-        cyclicDistance(hit.i, cluster.iAvg, n) < 12 &&
-        cyclicDistance(hit.j, cluster.jAvg, n) < 12
+        cyclicDistance(hit.i, cluster.iAvg, n) < 16 &&
+        cyclicDistance(hit.j, cluster.jAvg, n) < 16
       ) {
         matched = cluster;
         break;
       }
     }
     if (matched) {
-      matched.items.push(hit);
-      const count = matched.items.length;
-      matched.iAvg = matched.items.reduce((sum, item) => sum + item.i, 0) / count;
-      matched.jAvg = matched.items.reduce((sum, item) => sum + item.j, 0) / count;
+      matched.iItems.push(hit.i);
+      matched.jItems.push(hit.j);
+      matched.iAvg = circularMeanIndex(matched.iItems, n);
+      matched.jAvg = circularMeanIndex(matched.jItems, n);
     } else {
-      clusters.push({ iAvg: hit.i, jAvg: hit.j, items: [hit] });
+      clusters.push({
+        iAvg: hit.i,
+        jAvg: hit.j,
+        iItems: [hit.i],
+        jItems: [hit.j],
+      });
     }
   }
 
-  for (const cluster of clusters) {
-    const lowerIdx = Math.round(cluster.iAvg) % n;
-    const upperIdx = Math.round(cluster.jAvg) % n;
-    const sep = cyclicDistance(lowerIdx, upperIdx, n);
-    const halfWidth = Math.min(BRIDGE_HALF_WIDTH, Math.max(8, sep - 6));
+  // 3. Build smooth plateau + wide cosine ramps for every overlapping pass
+  const targetY = new Float64Array(n);
+  const pinnedMinY = new Float64Array(n);
+  const keptGround = new Uint8Array(n);
 
-    for (let offset = -halfWidth; offset <= halfWidth; offset += 1) {
-      const idx = (upperIdx + offset + n) % n;
-      const height = BRIDGE_PEAK_HEIGHT * 0.5 * (1 + Math.cos((Math.PI * offset) / halfWidth));
-      if (height > points[idx].y) {
-        points[idx].y = Math.min(BRIDGE_PEAK_HEIGHT, height);
+  // Mark lower passes first so consecutive crossings never lift both sides to the same height
+  for (const cluster of clusters) {
+    const lowerCenter = Math.round(cluster.iAvg) % n;
+    const upperCenter = Math.round(cluster.jAvg) % n;
+
+    // Pick which pass goes over: prefer lifting the pass that isn't already pinned as ground
+    let liftItems = cluster.jItems;
+    let groundItems = cluster.iItems;
+    if (keptGround[upperCenter] && !keptGround[lowerCenter]) {
+      liftItems = cluster.iItems;
+      groundItems = cluster.jItems;
+    }
+
+    for (const idxRaw of groundItems) {
+      const idx = ((Math.round(idxRaw) % n) + n) % n;
+      keptGround[idx] = 1;
+    }
+
+    // Compute plateau half-span of the lifted overlap zone
+    const liftCenter = circularMeanIndex(liftItems, n);
+    let maxSpan = 2;
+    for (const idxRaw of liftItems) {
+      const d = cyclicDistance(idxRaw, liftCenter, n);
+      if (d > maxSpan) maxSpan = d;
+    }
+    const sep = cyclicDistance(cluster.iAvg, cluster.jAvg, n);
+    const plateauHalf = Math.min(Math.ceil(maxSpan) + 3, Math.max(4, Math.floor(sep * 0.35)));
+    const rampSpan = Math.max(
+      BRIDGE_RAMP_MIN_SAMPLES,
+      Math.min(BRIDGE_RAMP_MAX_SAMPLES, Math.floor(Math.max(BRIDGE_RAMP_MIN_SAMPLES, sep - plateauHalf - 4))),
+    );
+
+    // Check existing lower-pass height so multi-level crossings still maintain clearance
+    let groundMaxY = 0;
+    for (const idxRaw of groundItems) {
+      const idx = ((Math.round(idxRaw) % n) + n) % n;
+      if (targetY[idx] > groundMaxY) groundMaxY = targetY[idx];
+    }
+    const desiredPeak = Math.min(BRIDGE_PEAK_HEIGHT * 1.65, groundMaxY + BRIDGE_PEAK_HEIGHT);
+    const centerIdx = ((Math.round(liftCenter) % n) + n) % n;
+
+    for (let offset = -(plateauHalf + rampSpan); offset <= plateauHalf + rampSpan; offset += 1) {
+      const idx = (centerIdx + offset + n) % n;
+      const absOff = Math.abs(offset);
+      let h;
+      if (absOff <= plateauHalf) {
+        h = desiredPeak;
+        if (groundMaxY + BRIDGE_MIN_CLEARANCE > pinnedMinY[idx]) {
+          pinnedMinY[idx] = groundMaxY + BRIDGE_MIN_CLEARANCE;
+        }
+      } else {
+        const u = (absOff - plateauHalf) / rampSpan;
+        h = desiredPeak * 0.5 * (1 + Math.cos(Math.PI * u));
+      }
+      if (h > targetY[idx]) {
+        targetY[idx] = h;
       }
     }
   }
 
-  // Collect support pillars every ~6 samples where elevated, skipping directly over lower roadway
+  // 4. Enforce smooth maximum grade via circular forward/backward envelope sweeps (O(N), guaranteed)
+  const maxStepDy = Math.max(0.22, sampleSpacing * 0.165);
+  let yArr = Array.from(targetY);
+
+  // Two full cyclic sweeps guarantee every rise/fall ramp respects maxStepDy without lowering bridges
+  for (let sweep = 0; sweep < 2; sweep += 1) {
+    for (let i = 0; i < n; i += 1) {
+      const nextIdx = (i + 1) % n;
+      if (yArr[nextIdx] < yArr[i] - maxStepDy) {
+        yArr[nextIdx] = yArr[i] - maxStepDy;
+      }
+    }
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const prevIdx = (i - 1 + n) % n;
+      if (yArr[prevIdx] < yArr[i] - maxStepDy) {
+        yArr[prevIdx] = yArr[i] - maxStepDy;
+      }
+    }
+  }
+
+  // Smooth elevation profile (C² fluidity) while preserving bridge clearance at crossings
+  for (let pass = 0; pass < 8; pass += 1) {
+    const nextY = new Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const prev = yArr[(i - 1 + n) % n];
+      const curr = yArr[i];
+      const next = yArr[(i + 1) % n];
+      let smoothed = prev * 0.25 + curr * 0.5 + next * 0.25;
+      if (smoothed < pinnedMinY[i]) smoothed = pinnedMinY[i];
+      nextY[i] = Math.max(0, smoothed);
+    }
+    yArr = nextY;
+  }
+
+  // Final quick grade polish pass in case pinning created a tiny lip
+  for (let sweep = 0; sweep < 2; sweep += 1) {
+    for (let i = 0; i < n; i += 1) {
+      const nextIdx = (i + 1) % n;
+      if (yArr[nextIdx] < yArr[i] - maxStepDy) {
+        yArr[nextIdx] = yArr[i] - maxStepDy;
+      }
+    }
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const prevIdx = (i - 1 + n) % n;
+      if (yArr[prevIdx] < yArr[i] - maxStepDy) {
+        yArr[prevIdx] = yArr[i] - maxStepDy;
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i += 1) {
+    points[i].y = yArr[i] < 0.03 ? 0 : yArr[i];
+  }
+
+  // 5. Collect support pillars every ~6 samples where elevated, skipping directly over lower roadway
   const bridgePillars = [];
-  const lowerClearance = roadWidth * 0.72;
+  const lowerClearance = roadWidth * 0.78;
   for (let i = 0; i < n; i += BRIDGE_PILLAR_STEP) {
     const p = points[i];
     if (p.y <= BRIDGE_PILLAR_MIN_Y) continue;
     let blocksLowerRoad = false;
     for (let k = 0; k < n; k += 1) {
-      if (cyclicDistance(i, k, n) < CROSSING_MIN_INDEX_GAP) continue;
-      if (points[k].y >= 1.5) continue;
+      if (cyclicDistance(i, k, n) < minIndexGap) continue;
+      if (points[k].y >= p.y - 2.0) continue;
       if (dist2D(p, points[k]) < lowerClearance) {
         blocksLowerRoad = true;
         break;
@@ -662,30 +912,64 @@ function classifySecondaryStrokes(strokes, primaryIndices, trackCtx) {
         stroke.points.filter(isFinitePointPair).map(([x, y]) => canvasToWorld(x, y)),
         0.4,
       );
-      if (worldPts.length >= 2) {
-        features.walls.push({
-          points: worldPts.map(p => ({ x: p.x, y: 0, z: p.z })),
-          width: width > 5 ? 2.2 : width <= 2 ? 1.1 : 1.6,
-          height: width > 5 ? 3.2 : width <= 2 ? 1.6 : 2.3,
-          color,
-        });
+      const wallClearance = roadWidth * 0.78;
+      let run = [];
+      const flushRun = () => {
+        if (run.length >= 2) {
+          features.walls.push({
+            points: run.map(p => ({ x: p.x, y: 0, z: p.z })),
+            width: width > 5 ? 2.2 : width <= 2 ? 1.1 : 1.6,
+            height: width > 5 ? 3.2 : width <= 2 ? 1.6 : 2.3,
+            color,
+          });
+        }
+        run = [];
+      };
+      for (const p of worldPts) {
+        const proj = projectPointOntoTrack(p.x, p.z, points, lengths, totalLength, tangents);
+        if (proj && proj.dist <= wallClearance) {
+          flushRun();
+        } else {
+          run.push(p);
+        }
       }
+      flushRun();
       continue;
     }
 
     if (stroke.tool === 'line' && isFinitePointPair(stroke.from) && isFinitePointPair(stroke.to)) {
       const a = canvasToWorld(stroke.from[0], stroke.from[1]);
       const b = canvasToWorld(stroke.to[0], stroke.to[1]);
-      if (dist2D(a, b) >= 0.6) {
-        features.walls.push({
-          points: [
-            { x: a.x, y: 0, z: a.z },
-            { x: b.x, y: 0, z: b.z },
-          ],
-          width: width > 5 ? 2.2 : width <= 2 ? 1.1 : 1.6,
-          height: width > 5 ? 3.2 : width <= 2 ? 1.6 : 2.3,
-          color,
-        });
+      const segLen = dist2D(a, b);
+      if (segLen >= 0.6) {
+        const wallClearance = roadWidth * 0.78;
+        const steps = Math.max(2, Math.ceil(segLen / 3));
+        let run = [];
+        const flushRun = () => {
+          if (run.length >= 2) {
+            features.walls.push({
+              points: [
+                { x: run[0].x, y: 0, z: run[0].z },
+                { x: run[run.length - 1].x, y: 0, z: run[run.length - 1].z },
+              ],
+              width: width > 5 ? 2.2 : width <= 2 ? 1.1 : 1.6,
+              height: width > 5 ? 3.2 : width <= 2 ? 1.6 : 2.3,
+              color,
+            });
+          }
+          run = [];
+        };
+        for (let s = 0; s <= steps; s += 1) {
+          const f = s / steps;
+          const pt = { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f };
+          const proj = projectPointOntoTrack(pt.x, pt.z, points, lengths, totalLength, tangents);
+          if (proj && proj.dist <= wallClearance) {
+            flushRun();
+          } else {
+            run.push(pt);
+          }
+        }
+        flushRun();
       }
     }
   }
@@ -775,14 +1059,14 @@ export function buildTrackData(strokes) {
     return { ok: false, reason: INVALID_TRACK_REASON };
   }
 
-  let resampled = smoothAndResampleClosedLoop(chosen.points, TRACK_SAMPLES);
+  const roadWidth = mapStrokeWidthToRoadWidth(chosen.width);
+  let resampled = smoothAndResampleClosedLoop(chosen.points, TRACK_SAMPLES, roadWidth);
   const area = signedArea2D(resampled);
   if (Math.abs(area) > 1e-2 && area < 0) {
     resampled = resampled.slice().reverse();
   }
 
   const points = resampled.map(p => ({ x: p.x, y: 0, z: p.z }));
-  const roadWidth = mapStrokeWidthToRoadWidth(chosen.width);
   const { hasBridge, bridgePillars } = applyOverpassBridges(points, roadWidth);
   const { lengths, totalLength, tangents, normals, curvatures, bounds } = computeTrackFrames(points);
 
@@ -1019,15 +1303,16 @@ function createRoadAndCurbs(THREE, trackData) {
       sampleEdge(j, curbInner, topLift + 0.14),
     );
 
-    // Low outer/bridge guardrails along both sides
-    const railTop = points[i].y > 0.4 || points[j].y > 0.4 ? 1.15 : 0.65;
+    // Low outer/bridge guardrails smoothly rising on overpasses
+    const railTop0 = 0.65 + 0.5 * Math.min(1, points[i].y / 2.2);
+    const railTop1 = 0.65 + 0.5 * Math.min(1, points[j].y / 2.2);
     const railBottom = 0.25;
     for (const sign of [-1, 1]) {
       const o = sign * railOffset;
       const g0 = sampleEdge(i, o, railBottom);
       const g1 = sampleEdge(j, o, railBottom);
-      const t1 = sampleEdge(j, o, railTop);
-      const t0 = sampleEdge(i, o, railTop);
+      const t1 = sampleEdge(j, o, railTop1);
+      const t0 = sampleEdge(i, o, railTop0);
       if (sign > 0) {
         pushQuad(railPos, railIdx, g0, g1, t1, t0);
         pushQuad(railPos, railIdx, t0, t1, g1, g0);
